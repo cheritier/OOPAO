@@ -27,7 +27,7 @@ class ShackHartmann:
     def __init__(self, nSubap: int,
                  telescope,
                  lightRatio: float,
-                 threshold_cog: float = 0.01,
+                 threshold_cog: float = 0.,
                  is_geometric: bool = False,
                  binning_factor: int = 1,
                  pixel_scale: float = None,
@@ -51,9 +51,13 @@ class ShackHartmann:
         lightRatio : float
             Criterion to select the valid subaperture based on flux considerations.
         threshold_cog : float, optional
-            Threshold (with respect to the maximum value of the image)
-            to apply to compute the center of gravity of the spots.
-            The default is 0.01.
+            Threshold (with respect to the maximum value of the whole lenslet
+            image cube) below which pixels are ignored in the center of gravity
+            of the spots. Negative pixels are always ignored.
+            A non-zero threshold makes the slopes discontinuous for small
+            aberrations (pixels of dim edge subapertures crossing the threshold),
+            which corrupts interaction matrices measured with small strokes.
+            The default is 0 (no thresholding).
         is_geometric : bool, optional
             Flag to enable the geometric WFS.
             - If True, enables the geometric Shack Hartmann (direct measurement of gradient).
