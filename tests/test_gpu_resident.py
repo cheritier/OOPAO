@@ -23,6 +23,7 @@ from OOPAO.DeformableMirror import DeformableMirror
 from OOPAO.Pyramid import Pyramid
 from OOPAO.Detector import Detector
 from OOPAO.tools.tools import get_array_module
+from OOPAO.runtime import to_numpy
 
 with contextlib.redirect_stdout(io.StringIO()):
     src = Source('V', 8, display_properties=False)
@@ -49,18 +50,20 @@ with contextlib.redirect_stdout(io.StringIO()):
     for _ in range(3):
         atm.update()
         src ** atm * tel * dm * wfs
-        frames.append(wfs.cam.frame.copy())
-        opd_backend = get_array_module(src.OPD)
-        opds.append(opd_backend.asnumpy(src.OPD) if opd_backend is not np
-                    else src.OPD.copy())
+        frames.append(to_numpy(wfs.cam.frame).copy())
+        opds.append(to_numpy(src.OPD).copy())
         src ** atm * tel * dm
         tel * cam
 
-np.savez(sys.argv[1], frames=frames, opds=opds, science=cam.frame,
-         source_backend=get_array_module(src.OPD).__name__,
-         dm_backend=get_array_module(dm.OPD).__name__,
-         pyramid_backend=get_array_module(wfs.raw_data).__name__,
-         camera_backend=get_array_module(wfs.cam.frame).__name__)
+# record where each array lives *before* bringing everything back to the host:
+# any CuPy array passed to np.savez makes it dispatch to cupy.savez, which
+# refuses to convert lists of device arrays implicitly
+backends = dict(source_backend=get_array_module(src.OPD).__name__,
+                dm_backend=get_array_module(dm.OPD).__name__,
+                pyramid_backend=get_array_module(wfs.raw_data).__name__,
+                camera_backend=get_array_module(wfs.cam.frame).__name__)
+np.savez(sys.argv[1], frames=np.stack(frames), opds=np.stack(opds),
+         science=to_numpy(cam.frame), **backends)
 '''
 
 
@@ -74,22 +77,40 @@ class GpuResidentTest(unittest.TestCase):
         runtime = types.SimpleNamespace(CUDARuntimeError=FakeCudaError,
                                         getDeviceCount=lambda: 0)
         fake_cupy = types.SimpleNamespace(cuda=types.SimpleNamespace(runtime=runtime))
+        # array_backend() caches its choice for the whole process; clear the cache
+        # (and restore it afterwards) so each mode is really re-selected here.
+        from OOPAO import runtime as oopao_runtime
+
+        def fresh_backend():
+            return mock.patch.multiple(oopao_runtime, _backend=None, _backend_mode=None)
+
         with mock.patch.dict(sys.modules, {'cupy': fake_cupy}):
-            with mock.patch.dict(os.environ, {'OOPAO_BACKEND': 'auto'}):
+            with mock.patch.dict(os.environ, {'OOPAO_BACKEND': 'auto'}), fresh_backend():
                 self.assertEqual(array_backend(), (np, False))
-            with mock.patch.dict(os.environ, {'OOPAO_BACKEND': 'cuda'}):
+            with mock.patch.dict(os.environ, {'OOPAO_BACKEND': 'cuda'}), fresh_backend():
                 with self.assertRaisesRegex(RuntimeError, 'no device is visible'):
                     array_backend()
 
     def run_model(self, backend, precision, path, resident=False):
         env = os.environ.copy()
         env.update(OOPAO_BACKEND=backend, OOPAO_PRECISION=str(precision),
-                   OOPAO_GPU_RESIDENT='1' if resident else '0')
+                   OOPAO_GPU_RESIDENT='1' if resident else '0',
+                   # OOPAO prints a Unicode banner on import; with captured output
+                   # Windows would otherwise encode it as cp1252 and crash
+                   PYTHONIOENCODING='utf-8')
         script = 'import sys\n' + _MODEL
-        subprocess.run([sys.executable, '-c', script, str(path)], env=env,
-                       cwd=Path(__file__).resolve().parents[1], check=True,
-                       capture_output=True, text=True)
-        return np.load(path)
+        run = subprocess.run([sys.executable, '-c', script, str(path)], env=env,
+                             cwd=Path(__file__).resolve().parents[1],
+                             capture_output=True, text=True,
+                             encoding='utf-8', errors='replace')
+        if run.returncode != 0:
+            # show the child's traceback instead of a bare "exit status 1"
+            self.fail(f'{backend} model ({precision}-bit, resident={resident}) failed '
+                      f'with exit status {run.returncode}:\n{run.stderr[-5000:]}')
+        # np.load on an .npz is lazy and keeps the file open; read everything and
+        # close it, otherwise Windows cannot delete the temporary directory
+        with np.load(path) as data:
+            return {key: data[key] for key in data.files}
 
     def test_cpu_backend_with_residency_requested(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -118,7 +139,8 @@ class GpuResidentTest(unittest.TestCase):
                 self.assertEqual(gpu['source_backend'].item(), 'cupy')
                 self.assertEqual(gpu['dm_backend'].item(), 'cupy')
                 self.assertEqual(gpu['pyramid_backend'].item(), 'cupy')
-                self.assertEqual(gpu['camera_backend'].item(), 'numpy')
+                # with residency, Detector frames stay on the device too (see README)
+                self.assertEqual(gpu['camera_backend'].item(), 'cupy')
                 for key in ('frames', 'opds', 'science'):
                     if precision == 64:
                         np.testing.assert_allclose(cpu[key], gpu[key],
