@@ -169,13 +169,14 @@ def compute_M2C(telescope, atmosphere, deformableMirror, param = None, nameFolde
             if display:
                 print('SERIALIZING IFs...')
                 print(' ')
-            IFma=np.matrix(aou.vectorifyb(IF_2D,idxpup))
+            IFma=aou.vectorifyb(IF_2D,idxpup)
 
     ## Matrix of serialized Special modes
         if display:
             print('SERIALIZING Specific Modes...')
             print(' ')
-        Tspm=np.matrix(aou.vectorify(SpM_2D,idxpup))
+        IFma=np.asarray(IFma)
+        Tspm=aou.vectorify(SpM_2D,idxpup)
 
     ## CROSS-PRODUCT OF IFs
         if display:
@@ -195,10 +196,10 @@ def compute_M2C(telescope, atmosphere, deformableMirror, param = None, nameFolde
                     for k in range(0,6):
                         P2Ff[k*nap:(k+1)*nap,k*nap:(k+1)*nap] = P2F.copy()
                         
-                    K=np.asmatrix(P2Ff)
+                    K=P2Ff
                     del P2Ff
                 else:
-                    K = np.asmatrix(P2F) 
+                    K = np.asarray(P2F)
             except:
                 print('Could not find the P2F matrix.. ignoring the force minimization')
                 minimF = False
@@ -273,7 +274,7 @@ def compute_M2C(telescope, atmosphere, deformableMirror, param = None, nameFolde
                 print('Orthonormality error for '+str(nmo)+' modes of the Seed Basis = ',np.max(np.abs(DELTA_SB[0:nmo,0:nmo]/tpup-np.eye(nmo))))
 
     if computeKL == False:
-        BASIS=np.asmatrix(np.zeros([nact,nspm+nSB],dtype=np.float64))
+        BASIS=np.zeros([nact,nspm+nSB],dtype=np.float64)
         BASIS[:,0:nspm] = SpM
         BASIS[:,nspm:] = SB
         if remove_piston == True:
@@ -296,7 +297,7 @@ def compute_M2C(telescope, atmosphere, deformableMirror, param = None, nameFolde
             print('Orthonormality error for '+str(nmoKL)+' modes of the KL Basis = ',np.max(np.abs(DELTA_KL[0:nmoKL,0:nmoKL]/tpup-np.eye(nmoKL))))
         
 
-        BASIS=np.asmatrix(np.zeros([nact,nspm+nmoKL],dtype=np.float64))
+        BASIS=np.zeros([nact,nspm+nmoKL],dtype=np.float64)
         BASIS[:,0:nspm] = SpM
         BASIS[:,nspm:] = KL
         if remove_piston == True:

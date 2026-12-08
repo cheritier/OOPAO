@@ -559,7 +559,7 @@ def build_SpecificBasis_F(Tspm,IFma,DELTA,GAMMA,alpha,ortho, check,amp_check):
     """
     tpup = IFma.shape[0] # NUMBER OF VALID OPD POINTS IN THE PUPIL
     nact = IFma.shape[1]
-    FIT = (DELTA + alpha*GAMMA.T @ GAMMA).I @ IFma.T
+    FIT = np.linalg.inv(DELTA + alpha*GAMMA.T @ GAMMA) @ IFma.T
     CMD_TIK = FIT @ Tspm
     if check==1:
         CMD_TIK_check = CMD_TIK * amp_check
@@ -574,7 +574,7 @@ def build_SpecificBasis_F(Tspm,IFma,DELTA,GAMMA,alpha,ortho, check,amp_check):
     if ortho == True: #Orthonormalization of the Specific basis
         CMD_TIK_opd = IFma @ CMD_TIK 
         Q,R = np.linalg.qr(CMD_TIK_opd)
-        CMD_FINAL = CMD_TIK @ R.I * np.sqrt(tpup)
+        CMD_FINAL = CMD_TIK @ np.linalg.inv(R) * np.sqrt(tpup)
     return CMD_FINAL
 
 
@@ -617,7 +617,7 @@ def build_SpecificBasis_C(Tspm,IFma,DELTA,lim,ortho, check,amp_check):
     if ortho == True: #Orthonormalization of the Specific basis
         CMD_TIK_opd = IFma @ CMD_TIK 
         Q,R = np.linalg.qr(CMD_TIK_opd)
-        CMD_FINAL = CMD_TIK @ R.I * np.sqrt(tpup)
+        CMD_FINAL = CMD_TIK @ np.linalg.inv(R) * np.sqrt(tpup)
     return CMD_FINAL
 
 
@@ -636,15 +636,15 @@ def build_SeedBasis_F(IFma, SpM, K, beta):
     nspm=SpM.shape[1]
     ## FORCE-LIKE BASIS WITH POSITIONS DAMPING PARAMETER BETA
     #FB=(K.I+beta*Id)
-    FB=(K+1./beta*Id).I
-    iFB=FB.I
+    FB=np.linalg.inv(K+1./beta*Id)
+    iFB=np.linalg.inv(FB)
     ## FORCE-LIKE IF
     IF_F = IFma @ FB
     DELTA_IF_F = IF_F.T @ IF_F
     ## Specific Modes in Force-like space
     #TAU = iCB @ SpM
     ## GENERATOR IN FORCE SPACE FOR MODIFIED IFs (ORTHOGONAL TO SpM modes)
-    G=np.eye(nact) - iFB @ SpM @ (SpM.T @ iFB.T @ DELTA_IF_F @ iFB @ SpM).I @ SpM.T @ iFB.T @ DELTA_IF_F
+    G=np.eye(nact) - iFB @ SpM @ np.linalg.inv(SpM.T @ iFB.T @ DELTA_IF_F @ iFB @ SpM) @ SpM.T @ iFB.T @ DELTA_IF_F
     ## COMPUTE EIGEN MODES OF MODIFIED IFs
     U_Fm,S_Fm,V_FmT = np.linalg.svd(IF_F @ G,full_matrices=False)
     del U_Fm
@@ -671,7 +671,7 @@ def build_SeedBasis_C(IFma, SpM, DELTA,lim):
     nspm=SpM.shape[1]
     
     ## GENERATOR IN FORCE SPACE FOR MODIFIED IFs (ORTHOGONAL TO SpM modes)
-    G = np.eye(nact) - SpM @ (SpM.T @ DELTA @ SpM).I @ SpM.T @ DELTA
+    G = np.eye(nact) - SpM @ np.linalg.inv(SpM.T @ DELTA @ SpM) @ SpM.T @ DELTA
     Mp,D2,Mpt = np.linalg.svd(G.T @ DELTA @ G)
     
     if lim > 1:
@@ -730,15 +730,16 @@ def build_KLBasis(HHt,SBf,DELTA,nmoKL,check):
     - nmoKL: number of KL modes selected (max of modes permitting to keep orthogonality)
     - check: if==1 then prints the performance in terms of verification of Covariance diag.
     """
-    SB=np.asmatrix(SBf[:,0:nmoKL])
+    SB=np.asarray(SBf)[:,0:nmoKL]
     DELTA_SB = SB.T @ DELTA @ SB
-    Cp = DELTA_SB.I @ SB.T @ HHt @ SB @ DELTA_SB.I.T
+    iDELTA_SB = np.linalg.inv(DELTA_SB)
+    Cp = iDELTA_SB @ SB.T @ HHt @ SB @ iDELTA_SB.T
     Uc,Sc,VcT = np.linalg.svd(Cp)
     Vc=VcT.T
     del Uc, VcT
     KL_F = SB @ Vc
     DELTA_KL_F = KL_F.T @ DELTA @ KL_F
-    iDELTA_KL_F=DELTA_KL_F.I
+    iDELTA_KL_F=np.linalg.inv(DELTA_KL_F)
     if check==1:
         verif_SIGMA2 = iDELTA_KL_F @KL_F.T @ HHt @ KL_F @ iDELTA_KL_F
         print('KL WITH DOUBLE DIAGONALISATION: COVARIANCE ERROR = ',np.max(np.abs(verif_SIGMA2-np.diag(Sc))))  
@@ -756,8 +757,9 @@ def FIT_ONB(B,DELTA,HHt,PSD_atm,df,tpup):
     - df: resolution element in Fourier space
     - tpup: number of valid points in the pupil
     """
+    B, DELTA, HHt = np.asarray(B), np.asarray(DELTA), np.asarray(HHt)
     DELTA_B = B.T @ DELTA @ B
-    iDELTA_B = DELTA_B.I
+    iDELTA_B = np.linalg.inv(DELTA_B)
     rmsPSD_wiP = np.sqrt(np.sum(PSD_atm*df**2))*0.5e-6/(2.*np.pi)
     Cmo_B = iDELTA_B @ B.T @ HHt @ B @ iDELTA_B.T*(0.5e-6/(2.*np.pi))**2
     rmsDM_wiP = np.sqrt(np.sum(np.asarray(Cmo_B) * np.asarray(DELTA_B))/tpup )
@@ -784,8 +786,9 @@ def FIT_ONB_Cmo(B,DELTA,HHt,PSD_atm,df,tpup):
     - df: resolution element in Fourier space
     - tpup: number of valid points in the pupil
     """
+    B, DELTA, HHt = np.asarray(B), np.asarray(DELTA), np.asarray(HHt)
     DELTA_B = B.T @ DELTA @ B
-    iDELTA_B = DELTA_B.I
+    iDELTA_B = np.linalg.inv(DELTA_B)
     rmsPSD_wiP = np.sqrt(np.sum(PSD_atm*df**2))*0.5e-6/(2.*np.pi)
     Cmo_B = iDELTA_B @ B.T @ HHt @ B @ iDELTA_B.T*(0.5e-6/(2.*np.pi))**2
     rmsDM_wiP = np.sqrt(np.sum(np.asarray(Cmo_B) * np.asarray(DELTA_B))/tpup )
@@ -811,8 +814,9 @@ def POS_ONB(B,DELTA,HHt,nmo):
     - HHt: Covariance matrix of IFs projection on turbulent phase
     - nmo: number of reconstruction modes
     """
+    B, DELTA, HHt = np.asarray(B), np.asarray(DELTA), np.asarray(HHt)
     DELTA_B = B.T @ DELTA @ B
-    iDELTA_B = DELTA_B.I
+    iDELTA_B = np.linalg.inv(DELTA_B)
     Cmo_B = iDELTA_B @ B.T @ HHt @ B @ iDELTA_B.T*(0.5e-6/(2.*np.pi))**2
     PPT_B_nmo = B[:,1:nmo] @ Cmo_B[1:nmo,1:nmo] @ B[:,1:nmo].T
     RMS_PPT_B_nmo =  np.sqrt(np.diag(PPT_B_nmo))
@@ -827,10 +831,12 @@ def FOR_ONB(B,DELTA,HHt,nmo,K):
     - nmo: number of reconstruction modes
     - K: Positions to Forces matrix. Stiffness matrix.
     """
+    B, DELTA, HHt = np.asarray(B), np.asarray(DELTA), np.asarray(HHt)
     DELTA_B = B.T @ DELTA @ B
-    iDELTA_B = DELTA_B.I
+    iDELTA_B = np.linalg.inv(DELTA_B)
     Cmo_B = iDELTA_B @ B.T @ HHt @ B @ iDELTA_B.T*(0.5e-6/(2.*np.pi))**2
     PPT_B_nmo = B[:,1:nmo] @ Cmo_B[1:nmo,1:nmo] @ B[:,1:nmo].T
+    K = np.asarray(K)
     RMS_FFT_B_nmo =  np.sqrt(np.diag(K @ PPT_B_nmo @ K.T))
     return RMS_FFT_B_nmo
 
@@ -901,13 +907,13 @@ def DO_HHt(ilal,PSD,df,pupil,BLOCKL,REST,SZ,verb):
     MAT_PSD = np.reshape(PSD_,SZ*SZ)
 
     Dma=np.tile(MAT_PSD*df**2,BLOCKL)
-    Dmata = np.asmatrix(np.reshape(Dma,[BLOCKL,SZ*SZ]))#.T
+    Dmata = np.reshape(Dma,[BLOCKL,SZ*SZ])
     del Dma
     DmataC=ne.evaluate("complex(Dmata,0.)") ## D for DoIF WHEN NB. ACT IS BLOCKL
     del Dmata
     if REST!=0:
         Dmc=np.tile(MAT_PSD*df**2,REST)
-        Dmatc = np.asmatrix(np.reshape(Dmc,[REST,SZ*SZ]))#.T
+        Dmatc = np.reshape(Dmc,[REST,SZ*SZ])
         del Dmc
         DmatcC=ne.evaluate("complex(Dmatc,0.)") ## D for DoIF WHEN NB. ACT IS REST
         del Dmatc
@@ -977,7 +983,7 @@ def DO_HHt(ilal,PSD,df,pupil,BLOCKL,REST,SZ,verb):
                     tmp=np.reshape(aa,[BLOCKL,SZ*SZ])
                     cj_tmp=ne.evaluate("conj(tmp)")
                     del tmp
-                    IFh = np.asmatrix(cj_tmp)
+                    IFh = cj_tmp
                     del cj_tmp
 
                     if verb==1: print('FINISHED FILLING  A ...', kA, kB)
@@ -996,7 +1002,7 @@ def DO_HHt(ilal,PSD,df,pupil,BLOCKL,REST,SZ,verb):
                     if verb==1: print('STARTED FILLING  B ...', kA, kB)
                    
                     tmpb = np.reshape(aa,[BLOCKL,SZ*SZ])
-                    DoIF=np.asmatrix(ne.evaluate("tmpb*DmataC")).T
+                    DoIF=ne.evaluate("tmpb*DmataC").T
                     del tmpb
                
 
@@ -1014,7 +1020,7 @@ def DO_HHt(ilal,PSD,df,pupil,BLOCKL,REST,SZ,verb):
                     tmp=np.reshape(cc,[REST,SZ*SZ])
                     cj_tmp=ne.evaluate("conj(tmp)")
                     del tmp
-                    IFh = np.asmatrix(cj_tmp)
+                    IFh = cj_tmp
                     del cj_tmp
                     
                     if verb==1: print('FINISHED FILLING  A ...', kA, kB)
@@ -1032,7 +1038,7 @@ def DO_HHt(ilal,PSD,df,pupil,BLOCKL,REST,SZ,verb):
                     
                     if verb==1: print('STARTED FILLING  B ...', kA, kB)      
                     tmpb = np.reshape(cc,[REST,SZ*SZ])
-                    DoIF=np.asmatrix(ne.evaluate("tmpb*DmatcC")).T
+                    DoIF=ne.evaluate("tmpb*DmatcC").T
                     del tmpb
                     if verb==1: print('FINISHED FILLING  B ...', kA, kB)  
                                                        
@@ -1051,8 +1057,7 @@ def DO_HHt(ilal,PSD,df,pupil,BLOCKL,REST,SZ,verb):
                 tmp=np.reshape(aa,[BLOCKL,SZ*SZ])
                 cj_tmp=ne.evaluate("conj(tmp)")
                 del tmp
-                #MAT_A=np.asmatrix(cj_tmp)
-                IFh = np.asmatrix(cj_tmp)
+                IFh = cj_tmp
                 del cj_tmp
 
 
@@ -1069,7 +1074,7 @@ def DO_HHt(ilal,PSD,df,pupil,BLOCKL,REST,SZ,verb):
                 #pdb.set_trace()
                 
                 tmpb = np.reshape(aa,[BLOCKL,SZ*SZ])
-                DoIF=np.asmatrix(ne.evaluate("tmpb*DmataC")).T
+                DoIF=ne.evaluate("tmpb*DmataC").T
                 del tmpb
                
                

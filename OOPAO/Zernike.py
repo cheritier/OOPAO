@@ -4,6 +4,8 @@ Created on Wed Feb 19 10:31:33 2020
 
 @author: cheritie
 """
+import math
+
 import numpy as np
 
 
@@ -101,12 +103,7 @@ class Zernike:
         Returns:
             ndarray: The Zernike radial function
         """
-        try:
-            factorial = np.math.factorial
-        except:
-            import scipy
-
-            factorial = scipy.special.factorial
+        factorial = math.factorial
 
         R = np.zeros(r.shape)
         # Can cast the below to "int", n,m are always *both* either even or odd

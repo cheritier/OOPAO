@@ -6,6 +6,7 @@ Created on Tue Aug 18 08:49:50 2020
 """
 
 import json
+import math
 import random
 import time
 import jsonpickle
@@ -17,22 +18,18 @@ from .tools.tools import bsxfunMinus, createFolder
 
 
 def gamma(x):
-    try:
-        return np.math.gamma(x)
-    except:
-        return sp.special.gamma(x)
+    return math.gamma(x)
 
 
 def variance(atm):
-    # compute the phase variance from an atmosphere object
+    # von Karman phase variance [rad^2] at the wavelength of atm.r0 (500 nm),
+    # i.e. covariance(0, atm)
     L0r0Ratio = (atm.L0/atm.r0)**(5./3)
 
-    out = ((24.*gamma(6./5))**(5./6)) *\
+    out = ((24.*gamma(6./5)/5)**(5./6)) *\
         (gamma(11./6)*gamma(5./6)) /\
         (2*np.pi**(8./3)) *\
         (L0r0Ratio)
-
-    out = np.sum(atm.cn2)*out
     return out
 
 

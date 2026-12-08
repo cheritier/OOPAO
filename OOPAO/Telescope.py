@@ -481,7 +481,7 @@ class Telescope:
         if zeroPaddingFactor * oversampling < 2:
             oversampling = int(np.ceil(2.0 / zeroPaddingFactor))
         img_size = int(np.ceil(img_resolution * oversampling))
-        N = int(np.fix(zeroPaddingFactor * oversampling * resolution))
+        N = int(np.trunc(zeroPaddingFactor * oversampling * resolution))
         pad_width = int(np.ceil((N - resolution) / 2))
         supportPadded = xp_.pad(amplitude * xp_.exp(1j * phase), pad_width=((pad_width, pad_width), (pad_width, pad_width)), constant_values=0).astype(self.precision_complex())
         # make sure the number of pxels is correct after the padding
