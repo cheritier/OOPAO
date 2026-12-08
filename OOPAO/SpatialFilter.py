@@ -31,32 +31,43 @@ class SpatialFilter():
         # set up an initial filter
         self.set_spatial_filter(zeroPaddingFactor=zeroPaddingFactor)
 
-    def set_spatial_filter(self, zeroPaddingFactor):
+    def set_spatial_filter(self, zeroPaddingFactor, psf_centering=False):
+        """Build the focal-plane mask.
+
+        The focal plane is sampled with zeroPaddingFactor pixels per lambda/D and every
+        mask is centred on the PSF:
+            - 'circular': disc of diameter self.diameter [lambda/D]
+            - 'square'  : square of full width self.diameter [lambda/D]
+            - 'foucault': knife edge through the PSF centre, transmitting the half plane
+                          above it (self.diameter unused)
+
+        psf_centering : bool
+            False (default): PSF centred on pixel resolution//2, the convention of
+            SpatialFilter.relay (src*tel*sf) and of a Pyramid/BioEdge with psfCentering=False.
+            True: PSF centred between the 4 central pixels (resolution//2 - 0.5), the
+            convention of a Pyramid/BioEdge with psfCentering=True (their default): use
+            set_spatial_filter(wfs.zeroPaddingFactor, psf_centering=wfs.psfCentering)
+            before wfs.spatialFilter = sf.mask.
+        """
+        self.zeroPaddingFactor = zeroPaddingFactor
+        self.psf_centering = psf_centering
         self.diameter_padded = self.diameter*zeroPaddingFactor
         self.resolution = int(self.telescope_resolution*zeroPaddingFactor)
         self.center = self.resolution//2
-        valid_input = False
+        # pixel offsets from the PSF centre
+        offset = np.arange(self.resolution) - self.center + (0.5 if psf_centering else 0.0)
+        xx, yy = np.meshgrid(offset, offset)
+        radius = self.diameter_padded / 2
         if self.shape == 'circular':
-            D = self.resolution
-            x = np.linspace(-D//2, (D-1)//2, D, endpoint=False)
-            xx, yy = np.meshgrid(x, x)
-            R = xx**2+yy**2
-            SF = R <= (self.diameter_padded)**2
-            self.mask = (SF + 1j*SF) / np.sqrt(2)
-            valid_input = True
-        if self.shape == 'square':
-            SF = np.zeros([self.resolution, self.resolution], dtype=float)
-            SF[self.center-self.diameter_padded//2:self.center+self.diameter_padded//2, self.center-self.diameter_padded//2:self.center+self.diameter_padded//2] = 1
-            self.mask = (SF + 1j*SF) / np.sqrt(2)
-            valid_input = True
-        if self.shape == 'foucault':
-            SF = np.zeros([self.resolution, self.resolution], dtype=float)
-            SF[:self.center] = 1
-            self.mask = (SF + 1j*SF) / np.sqrt(2)
-            valid_input = True
-        if valid_input is False:
+            SF = (xx**2 + yy**2) <= radius**2
+        elif self.shape == 'square':
+            SF = (np.abs(xx) <= radius) & (np.abs(yy) <= radius)
+        elif self.shape == 'foucault':
+            SF = yy < 0
+        else:
             raise ValueError("The input shape: '"+str(self.shape)+"' is not valid. The valid inputs are: 'circular', 'square', 'foucault'.")
-        self.mask[:self.resolution-1, :self.resolution-1] = self.mask[1:, 1:]
+        SF = SF.astype(float)
+        self.mask = (SF + 1j*SF) / np.sqrt(2)
         # fftshift-ed mask on the backend in use, rebuilt when the filter changes
         self._mask_cache = None
         return

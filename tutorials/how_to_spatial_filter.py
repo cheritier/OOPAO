@@ -220,8 +220,8 @@ wfs = Pyramid(nSubap            = n_subaperture,                # number of suba
 sf = SpatialFilter(telescope = tel,
                    shape = "circular",
                    diameter = 8)
-# adjust the sampling to match the one of the Pyramid WFS
-sf.set_spatial_filter(wfs.zeroPaddingFactor)
+# adjust the sampling and the centring to match the ones of the Pyramid WFS
+sf.set_spatial_filter(wfs.zeroPaddingFactor, psf_centering=wfs.psfCentering)
 
 # assign it to the Pyramid WFS
 wfs.spatialFilter = sf.mask
