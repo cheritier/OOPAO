@@ -893,13 +893,11 @@ class BioEdge:
 
         if self.postProcessing in ("slopesMaps", "slopesMaps_incidence_flux", "slopesMaps_camera_flux"):
             # slopes-maps computation
-            I1 = self.grabQuadrant(1, cameraFrame=cameraFrame) * arrays["valid_I4Q"]
-            I2 = self.grabQuadrant(2, cameraFrame=cameraFrame) * arrays["valid_I4Q"]
-            I3 = self.grabQuadrant(3, cameraFrame=cameraFrame) * arrays["valid_I4Q"]
-            I4 = self.grabQuadrant(4, cameraFrame=cameraFrame) * arrays["valid_I4Q"]
+            # IA/IB: complementary vertical knife edges, IC/ID: complementary horizontal ones
+            IA, IB, IC, ID = self._edge_images(cameraFrame, arrays["valid_I4Q"])
             # global normalisation
             if self.postProcessing == "slopesMaps":
-                I4Q = I1 + I2 + I3 + I4
+                I4Q = IA + IB + IC + ID
                 self.norma = I4Q.ravel()[arrays["I4Q_index"]].mean()
             elif self.postProcessing == "slopesMaps_incidence_flux":
                 subArea = (self.telescope.D / self.nSubap) ** 2
@@ -907,8 +905,10 @@ class BioEdge:
             else:
                 self.norma = self.cam.frame.mean().astype(np.float64)
             # slopesMaps computation cropped to the valid pixels
-            Sx = I1 - I2 + I4 - I3
-            Sy = I1 - I4 + I2 - I3
+            # a Bi-O Edge measures each gradient within one complementary pair
+            # (the Pyramid combination of the 4 images does not apply here)
+            Sx = IA - IB
+            Sy = IC - ID
             # 2D slopes maps
             slopesMaps = (backend.concatenate((Sx, Sy)) / self.norma - arrays["reference_2D"]) * self.slopesUnits
             # slopes vector
@@ -958,31 +958,25 @@ class BioEdge:
         return modulation_camera_frame_zoom
 
     def grabQuadrant(self, n, cameraFrame=None):
-        centerPixel = int(np.round((self.cam.resolution / self.binning) / 2))
-        n_pixels = centerPixel
+        """Image n (1-4) of the detector frame, restricted to the slopes-maps area.
+
+        The Bi-O Edge frame holds the 4 pupil images as 2x2 tiles: 1 top-left,
+        2 top-right, 3 bottom-left, 4 bottom-right. Tile n is produced by the mask
+        quadrants_numbering[n-1] (0, 1: complementary vertical knife edges;
+        2, 3: complementary horizontal knife edges).
+        The tile size is taken from the frame itself: unlike the Pyramid, the
+        frame is twice cam.resolution wide.
+        """
         if cameraFrame is None:
             cameraFrame = self.cam.frame
-        if n == 4:
-            quadrant = cameraFrame[
-                centerPixel : (centerPixel + n_pixels),
-                centerPixel : (centerPixel + n_pixels),
-            ]
-        if n == 3:
-            quadrant = cameraFrame[
-                centerPixel : (centerPixel + n_pixels),
-                centerPixel - n_pixels : (centerPixel),
-            ]
-        if n == 1:
-            quadrant = cameraFrame[
-                centerPixel - n_pixels : (+centerPixel),
-                centerPixel - n_pixels : (centerPixel),
-            ]
-        if n == 2:
-            quadrant = cameraFrame[
-                centerPixel - n_pixels : (+centerPixel),
-                centerPixel : (centerPixel + n_pixels),
-            ]
-        return quadrant
+        m = cameraFrame.shape[0] // 2
+        i, j = divmod(n - 1, 2)
+        return cameraFrame[i * m:(i + 1) * m, j * m:(j + 1) * m]
+
+    def _edge_images(self, cameraFrame, valid):
+        """Images behind masks 0, 1, 2, 3 (whatever tile quadrants_numbering put them in)."""
+        tile_of_mask = [list(self.quadrants_numbering).index(k) + 1 for k in range(4)]
+        return [self.grabQuadrant(t, cameraFrame=cameraFrame) * valid for t in tile_of_mask]
 
     def grabFullQuadrant(self, n, cameraFrame=None):
 
