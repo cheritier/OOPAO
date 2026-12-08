@@ -93,10 +93,35 @@ class SeparableTaps:
         self.row_weight = backend.asarray(row_taps[1].astype(dtype))
         self.col_index = backend.asarray(col_taps[0])
         self.col_weight = backend.asarray(col_taps[1].astype(dtype))
+        self.crops = self._as_crops(row_taps, col_taps, dtype)
+
+    @staticmethod
+    def _as_crops(row_taps, col_taps, dtype):
+        """[(row slice, col slice, row weight, col weight)] per source when every source's taps are a plain crop
+        (one tap, contiguous indices, one weight: an on-axis source, no sub-pixel shift, no cone effect), else
+        None."""
+        (r_idx, r_w), (c_idx, c_w) = row_taps, col_taps
+        if r_idx.shape[2] != 1 or c_idx.shape[2] != 1:
+            return None
+        crops = []
+        for s in range(r_idx.shape[0]):
+            axes = []
+            for idx, w in ((r_idx[s, :, 0], r_w[s, :, 0]), (c_idx[s, :, 0], c_w[s, :, 0])):
+                w = w.astype(dtype)
+                if not (np.array_equal(idx, idx[0] + np.arange(idx.size)) and np.all(w == w[0])):
+                    return None
+                axes.append((slice(int(idx[0]), int(idx[0]) + idx.size), w[0]))
+            crops.append((axes[0][0], axes[1][0], axes[0][1], axes[1][1]))
+        return crops
 
     def apply(self, image):
         """Interpolate the 2D image for every source: (n_src, n_out, n_out) array."""
         xp = self.backend
+        if self.crops is not None:
+            # plain crops: the same operations on every pixel as below, (0 + x * row weight), then
+            # (0 + that * col weight), on a slice instead of a gather (the same values to the bit)
+            out = [0 + (0 + image[rows, cols] * w_r) * w_c for rows, cols, w_r, w_c in self.crops]
+            return out[0][None] if len(out) == 1 else xp.stack(out)
         out_rows = 0
         for k in range(self.row_index.shape[2]):
             out_rows = out_rows + image[self.row_index[:, :, k]] * self.row_weight[:, :, k, None]

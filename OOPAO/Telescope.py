@@ -207,7 +207,12 @@ class Telescope:
             src.optical_path.append([self.tag, self])
             src.tel = self
             backend = xp if src.gpu_resident else np
-            src.mask = backend.asarray(self.pupil).copy()
+            if backend is np:
+                src.mask = backend.asarray(self.pupil).copy()
+            else:
+                # the pupil and its pixel indices kept on the GPU (no upload, no host sync per relay)
+                pupil_gpu, pupil_index_gpu = self._pupil_on_gpu()
+                src.mask = pupil_gpu.copy()
             if src.OPD is None:
                 src.OPD_no_pupil = backend.zeros(self.pupil.shape)
             if np.ndim(src.OPD) == 2:
@@ -221,9 +226,77 @@ class Telescope:
                 src.scintillation = (src.scintillation_no_pupil)*src.mask
             else:
                 src.scintillation_no_pupil = backend.ones(self.pupil.shape)
-            src.var = backend.var(src.phase[backend.where(src.mask == 1)])
-            src.fluxMap = self.pupilReflectivity * src.nPhoton * self.samplingTime * (self.D / self.resolution) ** 2
+            phase = src.phase
+            if backend is np or np.ndim(phase) != 2:
+                src.var = backend.var(phase[backend.where(src.mask == 1)])
+            else:
+                # the same pixels in the same (row-major) order as where(mask == 1), without its host sync
+                src.var = backend.var(phase.ravel()[pupil_index_gpu])
+            flux_map = self.pupilReflectivity * src.nPhoton * self.samplingTime * (self.D / self.resolution) ** 2
+            if getattr(src, '_array_backend', np) is np:
+                src.fluxMap = flux_map
+            else:
+                src.fluxMap = self._flux_map_on_gpu(src, flux_map)
         return
+
+    def _pupil_on_gpu(self):
+        """(pupil, flat indices of its pixels == 1) on the GPU, uploaded again only when the pupil changes."""
+        cache = getattr(self, '_pupil_gpu_cache', None)
+        pupil = self.pupil
+        if (cache is None or cache[0].shape != pupil.shape or cache[0].dtype != pupil.dtype
+                or not np.array_equal(cache[0], pupil)):
+            pupil_gpu = xp.asarray(pupil)
+            cache = (np.array(pupil, copy=True), pupil_gpu, xp.flatnonzero(pupil_gpu == 1))
+            self._pupil_gpu_cache = cache
+        return cache[1], cache[2]
+
+    def _flux_map_on_gpu(self, src, flux_map):
+        """flux_map (NumPy) on the GPU, uploaded again only when it changes (per source); the source's setter
+        copies it, as it copied the NumPy array before."""
+        return self._on_gpu(('fluxMap', id(src)), flux_map)
+
+    def _on_gpu(self, key, host_array):
+        """The GPU copy of a NumPy array, uploaded again only when the array's content changes (compared on
+        the host): the same values as xp.asarray(host_array), without an upload per call. Not to be modified
+        in place by the caller."""
+        cache = getattr(self, '_gpu_upload_cache', None)
+        if cache is None:
+            cache = self._gpu_upload_cache = {}
+        host_array = np.asarray(host_array)
+        entry = cache.get(key)
+        if (entry is None or entry[0].shape != host_array.shape or entry[0].dtype != host_array.dtype
+                or not np.array_equal(entry[0], host_array)):
+            entry = (np.array(host_array, copy=True), xp.asarray(host_array))
+            cache[key] = entry
+        return entry[1]
+
+    # tel.PSF_norma and tel.PSF_list: on the GPU path, computePSF leaves them on the device and they are
+    # copied to the host when read (the same NumPy arrays as before, without two device-to-host copies per
+    # PSF that nobody reads)
+    @property
+    def PSF_norma(self):
+        if getattr(self, '_PSF_norma_to_host', False):
+            self._PSF_norma = self.convert_for_numpy(self._PSF_norma)
+            self._PSF_norma_to_host = False
+        return getattr(self, '_PSF_norma', None)
+
+    @PSF_norma.setter
+    def PSF_norma(self, val):
+        self._PSF_norma = val
+        self._PSF_norma_to_host = False
+
+    @property
+    def PSF_list(self):
+        if getattr(self, '_PSF_list_to_host', False):
+            v = self._PSF_list
+            self._PSF_list = [self.convert_for_numpy(f) for f in v] if isinstance(v, list) else self.convert_for_numpy(v)
+            self._PSF_list_to_host = False
+        return getattr(self, '_PSF_list', None)
+
+    @PSF_list.setter
+    def PSF_list(self, val):
+        self._PSF_list = val
+        self._PSF_list_to_host = False
 
     def set_pupil(self):
         # kept on numpy deliberately (not xp): tel.pupil/pupilReflectivity/
@@ -324,7 +397,10 @@ class Telescope:
                 phase = field_backend.asarray(input_source[i_src].phase_filtered)
             # amp_mask = amp_mask * xp.sqrt(input_source[i_src].scintillation)
             # amplitude of the EM field:
-            amp = amp_mask*field_backend.asarray(self.pupil)*field_backend.asarray(self.pupilReflectivity)
+            if field_backend is np:
+                amp = amp_mask*field_backend.asarray(self.pupil)*field_backend.asarray(self.pupilReflectivity)
+            else:
+                amp = amp_mask*self._on_gpu('pupil', self.pupil)*self._on_gpu('pupilReflectivity', self.pupilReflectivity)
             # add a Tip/Tilt for off-axis sources
             [Tip, Tilt] = np.meshgrid(np.linspace(-np.pi, np.pi, self.resolution, endpoint=False, dtype=self.precision()),
                                       np.linspace(-np.pi, np.pi, self.resolution, endpoint=False, dtype=self.precision()))
@@ -339,7 +415,9 @@ class Telescope:
             delta_Tilt = x_shift - delta_x*pixel_scale
             delta_Tip = y_shift - delta_y*pixel_scale
 
-            self.delta_TT = field_backend.asarray((delta_Tip*Tip + delta_Tilt*Tilt)*self.pupil)*(self.D/input_source[i_src].wavelength)*(1/self.rad2arcsec)
+            delta_TT_host = (delta_Tip*Tip + delta_Tilt*Tilt)*self.pupil
+            delta_TT_gpu = field_backend.asarray(delta_TT_host) if field_backend is np else self._on_gpu('delta_TT', delta_TT_host)
+            self.delta_TT = delta_TT_gpu*(self.D/input_source[i_src].wavelength)*(1/self.rad2arcsec)
 
             # axis in arcsec
             self.xPSF_arcsec = [-self.rad2arcsec*(input_source[i_src].wavelength/self.D) * (n_pix/2/zeroPaddingFactor),
@@ -375,14 +453,11 @@ class Telescope:
             output_PSF_norma = output_PSF_norma[0]
         self.PSF = self.support_PSF
         self.PSF_norma = self.PSF/self.PSF.max()
-        if detector_gpu:
-            self.PSF_norma = self.convert_for_numpy(self.PSF_norma)
-        if detector_gpu:
-            if isinstance(output_PSF, list):
-                output_PSF = [self.convert_for_numpy(frame) for frame in output_PSF]
-            else:
-                output_PSF = self.convert_for_numpy(output_PSF)
         self.PSF_list = output_PSF
+        if detector_gpu:
+            # copied to the host (NumPy, as before) when read: see the PSF_norma and PSF_list properties
+            self._PSF_norma_to_host = True
+            self._PSF_list_to_host = True
 
     def PropagateField(self, amplitude, phase, zeroPaddingFactor, img_resolution=None):
         # dispatch on whatever backend `amplitude` actually is, not on the
