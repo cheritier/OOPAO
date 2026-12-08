@@ -503,10 +503,10 @@ class Detector:
         if self.integrationTime is not None:
             self.prop['exposure'] = f"{'Exposure time [ms]':<25s}|{self.integrationTime*1000:^9.2f}"
         if self.bits is not None:
-            self.prop['quantization'] = f"{'Quantization [bits]':<25s}|{self.bits:^9d}"
+            self.prop['quantization'] = f"{'Quantization [bits]':<25s}|{int(self.bits):^9d}"
         if self.FWC is not None:
-            self.prop['FWC'] = f"{'Full well capacity [e-]':<25s}|{self.FWC:^9d}"
-        self.prop['gain'] = f"{'Gain':<25s}|{self.gain:^9d}"
+            self.prop['FWC'] = f"{'Full well capacity [e-]':<25s}|{self.FWC:^9g}"
+        self.prop['gain'] = f"{'Gain':<25s}|{self.gain:^9g}"
         self.prop['QE'] = f"{'Quantum efficiency [%]':<25s}|{int(self.QE*100):^9d}"
         self.prop['binning'] = f"{'Binning':<25s}|{str(self.binning)+'x'+str(self.binning):^9s}"
         self.prop['dark_current'] = f"{'Dark current [e-/px/s]':<25s}|{self.darkCurrent:^9.2f}"
@@ -518,7 +518,7 @@ class Detector:
     def __repr__(self) -> str:
         self.properties()
         str_prop = str()
-        n_char = len(max(self.prop.values()))
+        n_char = len(max(self.prop.values(), key=len))
         for i in range(len(self.prop.values())):
             str_prop += list(self.prop.values())[i] + '\n'
 
