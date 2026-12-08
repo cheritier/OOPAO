@@ -100,6 +100,28 @@ def test_readout_noise_statistics(tel_ngs):
     assert abs(np.mean(frame)) < 0.5
 
 
+@pytest.mark.parametrize("n_frames, integration", [(1, None), (3, 3e-3)])
+def test_dark_current_scales_with_exposure(tel_ngs, n_frames, integration):
+    """Mean dark signal = darkCurrent x exposure; exposure defaults to one AO frame."""
+    tel, ngs = tel_ngs
+    with quiet():
+        ngs.magnitude = 40  # effectively no light
+    dark = 1e5  # e-/px/s, large so that the mean is well measured
+    cam = make_cam(darkCurrent=dark, integrationTime=integration)
+    cam.random_state_dark_shot_noise = np.random.RandomState(0)
+    for _ in range(n_frames):
+        frame = image(tel, ngs, cam)
+    exposure = tel.samplingTime * n_frames
+    assert frame.mean() == pytest.approx(dark * exposure, rel=0.02)
+    assert frame.var() / frame.mean() == pytest.approx(1, rel=0.1)  # Poisson
+
+
+def test_dark_current_without_known_exposure_raises():
+    cam = make_cam(darkCurrent=10)
+    with pytest.raises(OopaoError, match="exposure time"):
+        cam.integrate(np.zeros((8, 8)))
+
+
 def test_bits_digitalisation_bounds(tel_ngs):
     tel, ngs = tel_ngs
     frame = image(tel, ngs, make_cam(bits=8, FWC=1000))

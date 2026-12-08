@@ -294,10 +294,25 @@ class Detector:
         frame += noise
         return frame
 
+    def _exposure_time(self):
+        """Exposure of the frame being read out [s].
+
+        The time actually integrated since the last readout (one AO frame when
+        integrationTime is None), or integrationTime when frames were integrated
+        without going through a propagation (no time accumulated).
+        """
+        if self._integrated_time > 0:
+            return self._integrated_time
+        if self.integrationTime is not None:
+            return self.integrationTime
+        raise OopaoError('The exposure time of the frame is unknown: propagate the light to the Detector '
+                         '(e.g. src*tel*cam) or set its integrationTime property.')
+
     def set_dark_shot_noise(self, frame):
         backend = get_array_module(frame)
-        self.dark_shot_noise = np.sqrt(self.darkCurrent * self.integrationTime)
-        dark_current_map = backend.ones(frame.shape) * (self.darkCurrent * self.integrationTime)
+        exposure = self._exposure_time()
+        self.dark_shot_noise = np.sqrt(self.darkCurrent * exposure)
+        dark_current_map = backend.ones(frame.shape) * (self.darkCurrent * exposure)
         dark_shot_noise_map = self._random_state('random_state_dark_shot_noise', frame).poisson(dark_current_map)
         frame += dark_shot_noise_map
         return frame
