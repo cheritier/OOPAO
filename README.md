@@ -51,12 +51,13 @@ Set these variables before importing OOPAO.
 
 `OOPAO_GPU_RESIDENT=1` enables device-resident optical arrays on CUDA. This is
 currently intended for the geometric atmosphere, DM, and unmodulated Pyramid
-path. Source OPD and intensity, atmosphere layers, DM OPD, and the Pyramid raw
-frame remain CuPy arrays between operations. Detector camera frames remain
-NumPy arrays for existing consumers. The default (`0`) preserves the existing
-public NumPy arrays. Off-axis/cone interpolation, modulated Pyramid paths, and
-noise models can still use the CPU. On a CPU backend, the residency flag has no
-effect.
+path. Source OPD and intensity, atmosphere layers, DM OPD, the Pyramid raw
+frame and Detector camera frames (e.g. `wfs.cam.frame`, noise included) remain
+CuPy arrays between operations. Code that plots or saves them must bring them
+back to the host explicitly, with `frame.get()` or `OOPAO.runtime.to_numpy(frame)`.
+The default (`0`) preserves the existing public NumPy arrays. Off-axis/cone
+interpolation and modulated Pyramid paths can still use the CPU. On a CPU
+backend, the residency flag has no effect.
 
 ## INSTALLATION 
 
