@@ -6,9 +6,9 @@ Pyramid WFS
 Overview
 --------
 
-The :class:`Pyramid` class implements a Pyramid Wavefront Sensor (PWFS). A four-faced glass pyramid prism placed at the telescope focal plane performs **amplitude filtering** of the electromagnetic field, splitting it into four pupil images on a detector. The WFS signals are derived from the intensity distribution across these four pupils.
+The :class:`Pyramid` class implements a Pyramid Wavefront Sensor (PWFS). A four-faced glass pyramid prism placed at the telescope focal plane acts as a **phase mask** on the electromagnetic field, splitting it into four pupil images on a detector. The WFS signals are derived from the intensity distribution across these four pupils.
 
-The filtering is a Fourier-plane operation: the pyramid mask modulates the focal-plane amplitude, and the four pupil images are the result of this filtering. This is fundamentally different from a direct gradient measurement.
+The filtering is a Fourier-plane operation: the pyramid mask modulates the phase of the focal-plane field, and the four pupil images are the result of this filtering. This is fundamentally different from a direct gradient measurement.
 
 **Modulation** — the star is continuously tip-tilt modulated around the pyramid tip in a circle of radius ``modulation`` λ/D. This averages the Fourier filtering over a range of focal-plane positions, extending the linear regime of the sensor and making it effective even when phase aberrations are large.
 
@@ -25,7 +25,7 @@ The raw detector frame is processed into a 1-D signal vector and a 2-D represent
 GPU acceleration
 ~~~~~~~~~~~~~~~~
 
-The :class:`Pyramid` is the only OOPAO class with existing GPU (CuPy) acceleration. When CuPy is installed, the FFT operations inside the modulation loop run on GPU automatically.
+With ``OOPAO_BACKEND=auto`` (default) or ``cuda``, the Pyramid FFTs run on the GPU through CuPy when a CUDA device is usable. With ``OOPAO_GPU_RESIDENT=1``, the source, atmosphere, DM, Pyramid frames and detector frames stay on the GPU between operations (see the README, *Runtime backend and precision*).
 
 Quick start
 ~~~~~~~~~~~
@@ -60,7 +60,7 @@ API reference
 
 .. class:: Pyramid(nSubap, telescope, modulation, lightRatio, postProcessing='slopesMaps', psfCentering=True, n_pix_separation=2.0, calibModulation=50.0, n_pix_edge=None, extraModulationFactor=0, binning=1, nTheta_user_defined=None, userValidSignal=None, old_mask=False, rooftop=0, theta_rotation=0, delta_theta=0.0, user_modulation_path=None, pupilSeparationRatio=None, edgePixel=None, zeroPadding=None)
 
-   Pyramid Wavefront Sensor with focal-plane amplitude filtering and optional modulation.
+   Pyramid Wavefront Sensor with focal-plane phase filtering and optional modulation.
 
    :param nSubap: Diameter of each pyramid pupil image in detector pixels.
    :type nSubap: float
@@ -72,11 +72,11 @@ API reference
    :type lightRatio: float
    :param postProcessing: Signal computation mode. Options:
 
-      * ``'slopesMaps'`` — normalised WFS signals (default).
-      * ``'fullFrame'`` — raw detector frame.
-      * ``'slopesMaps_incidence_flux'`` — WFS signals normalised by incident flux.
-      * ``'slopesMaps_sum_flux'`` — WFS signals normalised by total flux sum.
-      * ``'fullFrame_incidence_flux'``, ``'fullFrame_sum_flux'`` — full-frame variants.
+      * ``'slopesMaps'`` — slopes maps normalised by the mean flux of the valid pixels (default).
+      * ``'slopesMaps_incidence_flux'`` — slopes maps normalised by the incident flux per subaperture.
+      * ``'slopesMaps_camera_flux'`` — slopes maps normalised by the mean flux of the camera frame.
+      * ``'fullFrame'`` — valid pixels of the detector frame, normalised by their total flux.
+      * ``'fullFrame_incidence_flux'``, ``'fullFrame_sum_flux'``, ``'fullFrame_camera_flux'`` — full-frame variants with the corresponding normalisations.
 
    :type postProcessing: str
    :param psfCentering: If ``True``, pyramid mask is centred on 4 pixels (default). If ``False``, centred on 1 pixel.
@@ -129,10 +129,10 @@ API reference
 
       Length of the :attr:`signal` vector (number of valid measurement pixels).
 
-   .. attribute:: validPixelsMask
+   .. attribute:: validSignal
       :type: numpy.ndarray
 
-      Boolean 2-D mask identifying valid detector pixels.
+      Boolean 2-D mask identifying the valid signal pixels (for slopes maps: the valid pixels of one pupil image, stacked twice for x and y).
 
    .. attribute:: cam
       :type: Detector
@@ -173,13 +173,6 @@ API reference
       :param src: Source or Asterism being propagated.
       :type src: Source or Asterism
 
-   .. method:: set_binning(binning)
-
-      Apply a new detector binning factor and recompute the valid pixel mask.
-
-      :param binning: New binning factor.
-      :type binning: int
-
    **Operator summary**
 
    +--------------------------------------+---------------------------------------------------+
@@ -194,4 +187,4 @@ API reference
 
    .. note::
 
-      GPU acceleration is activated automatically when CuPy is installed. The FFT operations inside the modulation loop run on GPU; all other computations remain on CPU. Full GPU support across all classes is not yet implemented.
+      The GPU is used when CuPy is installed and a CUDA device is usable (``OOPAO_BACKEND=auto``, the default). Set ``OOPAO_GPU_RESIDENT=1`` to keep the arrays on the GPU between operations. Off-axis/cone interpolation and some modulated paths still run on the CPU.

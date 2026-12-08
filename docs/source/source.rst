@@ -34,15 +34,15 @@ The :class:`Source` (and :class:`~OOPAO.Asterism.Asterism`) defines two propagat
 Key concepts
 ~~~~~~~~~~~~
 
-* **Optical band** — determines the wavelength via the built-in :meth:`photometry` method (bands inherited from OOMAO: ``'V'``, ``'R'``, ``'I'``, ``'J'``, ``'H'``, ``'K'``, etc.).
+* **Optical band** — determines the wavelength via the built-in :meth:`~Source.photometry` method (bands inherited from OOMAO: ``'V'``, ``'R'``, ``'I'``, ``'J'``, ``'H'``, ``'K'``, etc.).
 * **EM field** — the complex electromagnetic field carried by the source, updated by each ``relay()`` call along the chain.
 * **OPD** — per-source optical path difference in metres, accumulated as the source propagates through the chain.
 * **phase** — 2-D phase map in radians at the source wavelength, derived from the source OPD.
 * **nPhoton** — photons per m² per second. Changing this property automatically recomputes the magnitude.
 * **fluxMap** — 2-D map of photons per pixel per AO frame (depends on ``tel.samplingTime`` and ``tel.pupil``).
-* **scintillation** — 2-D map of scintillation map derived from the diffractive propagation triggered by the :class:`~OOPAO.Atmosphere.Atmosphere`.
-* **intensity** — 2-D map computed by the product of the :attr:`fluxMap` and :attr:`scintillation`.
-* **LGS mode** — activated by setting a finite ``altitude``. Enables cone-effect interpolation in the :class:`~OOPAO.Atmosphere.Atmosphere`.
+* **scintillation** — 2-D scintillation map derived from the diffractive propagation triggered by the :class:`~OOPAO.Atmosphere.Atmosphere`.
+* **intensity** — 2-D map computed by the product of the :attr:`~Source.fluxMap` and :attr:`~Source.scintillation`.
+* **LGS mode** — a finite ``altitude`` enables the cone effect in the :class:`~OOPAO.Atmosphere.Atmosphere`. The source is flagged as an LGS (``type == 'LGS'``, elongated spots in the WFS) only when both ``Na_profile`` and ``fwhm_spot_up`` are given; its altitude is then the Na-profile-weighted altitude.
 
 
 Quick start
@@ -58,9 +58,10 @@ Quick start
    # Off-axis source at 30 arcsec, 45 degrees
    ngs_offaxis = Source(optBand='H', magnitude=9, coordinates=[30, 45])
 
-   # Laser Guide Star at 90 km altitude
-   lgs = Source(optBand='R', magnitude=6, altitude=90e3,
-                laser_coordinates=[0, 0], Na_profile=na_array)
+   # Laser Guide Star: the altitude is the Na-profile-weighted altitude
+   lgs = Source(optBand='Na', magnitude=6, laser_coordinates=[0, 0],
+                Na_profile=na_array,   # [[altitudes_m], [weights]]
+                fwhm_spot_up=1.0)      # uplink spot FWHM [arcsec]
 
    # Propagate through the optical chain
    ngs * tel * wfs
@@ -77,13 +78,13 @@ API reference
 
    Point source object (NGS or LGS).
 
-   :param optBand: Optical band identifier string (e.g. ``'V'``, ``'R'``, ``'I'``, ``'J'``, ``'H'``, ``'K'``). Determines wavelength and zero-point flux via :meth:`photometry`.
+   :param optBand: Optical band identifier string (e.g. ``'V'``, ``'R'``, ``'I'``, ``'J'``, ``'H'``, ``'K'``). Determines wavelength and zero-point flux via :meth:`~Source.photometry`.
    :type optBand: str
    :param magnitude: Stellar magnitude in the chosen band.
    :type magnitude: float
    :param coordinates: On-sky position ``[radius_arcsec, angle_deg]`` from the telescope axis. Default ``[0, 0]``.
    :type coordinates: list[float]
-   :param altitude: Source altitude in metres. ``np.inf`` = NGS (default). A finite value activates LGS mode and the cone effect.
+   :param altitude: Source altitude in metres. ``np.inf`` = NGS (default). A finite value activates the cone effect. Overridden by the Na-weighted altitude when ``Na_profile`` and ``fwhm_spot_up`` are given.
    :type altitude: float
    :param laser_coordinates: Launch telescope position ``[x_m, y_m]`` in metres for LGS. Default ``[0, 0]``.
    :type laser_coordinates: list[float]
@@ -126,12 +127,12 @@ API reference
    .. attribute:: fluxMap
       :type: numpy.ndarray
 
-      2-D photon flux map (photons per pixel per frame) over the telescope pupil, accounting for ``tel.samplingTime`` and ``tel.pixelArea``.
+      2-D photon flux map (photons per pixel per frame) over the telescope pupil, accounting for ``tel.samplingTime`` and the pixel size ``tel.pixelSize``.
 
    .. attribute:: wavelength
       :type: float
 
-      Central wavelength in metres, derived from :attr:`optBand`.
+      Central wavelength in metres, derived from the optical band ``optBand``.
 
    .. attribute:: bandwidth
       :type: float
@@ -141,7 +142,7 @@ API reference
    .. attribute:: type
       :type: str
 
-      ``'NGS'`` or ``'LGS'``, determined by the :attr:`altitude` parameter.
+      ``'NGS'`` or ``'LGS'``: ``'LGS'`` when both ``Na_profile`` and ``fwhm_spot_up`` are given.
 
    .. attribute:: tag
       :type: str
@@ -155,12 +156,12 @@ API reference
 
    **Methods**
 
-   .. method:: photometry(optBand)
+   .. method:: photometry(arg)
 
-      Return ``(wavelength_m, bandwidth_m, zero_point_photons)`` for the given optical band string. Supported bands include: ``'U'``, ``'B'``, ``'V'``, ``'R'``, ``'I'``, ``'z'``, ``'Y'``, ``'J'``, ``'H'``, ``'K'``, ``'L'``, ``'M'``, ``'Na'``, ``'EOS'``, and several detector-specific bands.
+      Return ``(wavelength_m, bandwidth_m, zero_point_photons)`` for the given optical band string. Supported bands: ``'U'``, ``'B'``, ``'V0'``, ``'V'``, ``'R'``, ``'R2'``–``'R4'``, ``'I'``, ``'I1'``–``'I10'``, ``'J'``, ``'J2'``, ``'H'``, ``'Kp'``, ``'Ks'``, ``'K'``, ``'K0'``, ``'K1'``, ``'L'``, ``'M'``, ``'Na'``, ``'EOS'`` and ``'IR1310'``. Any other name raises an :class:`~OOPAO.tools.tools.OopaoError`.
 
-      :param optBand: Band identifier string.
-      :type optBand: str
+      :param arg: Band identifier string.
+      :type arg: str
       :returns: ``(wavelength, bandwidth, zeroPoint)``
       :rtype: tuple[float, float, float]
 

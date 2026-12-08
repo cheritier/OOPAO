@@ -49,7 +49,7 @@ Quick start
 API reference
 -------------
 
-.. class:: ShackHartmann(nSubap, telescope, lightRatio, threshold_cog=0.01, is_geometric=False, binning_factor=1, pixel_scale=None, threshold_convolution=0.05, shannon_sampling=False, n_pixel_per_subaperture=None, half_pixel_shift=False, em_field_transform=None)
+.. class:: ShackHartmann(nSubap, telescope, lightRatio, threshold_cog=0.0, is_geometric=False, binning_factor=1, pixel_scale=None, threshold_convolution=0.05, shannon_sampling=False, n_pixel_per_subaperture=None, half_pixel_shift=False, em_field_transform=None)
 
    Shack-Hartmann Wavefront Sensor (diffractive or geometric).
 
@@ -59,7 +59,7 @@ API reference
    :type telescope: Telescope
    :param lightRatio: Minimum fractional flux threshold for valid subaperture selection.
    :type lightRatio: float
-   :param threshold_cog: Relative threshold (fraction of peak) applied before computing the centre of gravity. Default ``0.01``.
+   :param threshold_cog: Pixels below ``threshold_cog`` times the maximum of the whole lenslet-image cube are ignored in the centre of gravity (negative pixels are always ignored). A non-zero threshold makes the slopes discontinuous for small aberrations on dim edge subapertures, which corrupts interaction matrices measured with small strokes. Default ``0`` (no thresholding).
    :type threshold_cog: float
    :param is_geometric: If ``True``, use the geometric WFS (direct gradient). If ``False`` (default), use the diffractive model.
    :type is_geometric: bool
@@ -110,7 +110,7 @@ API reference
 
       Flattened 1-D boolean version of :attr:`valid_subapertures`.
 
-   .. attribute:: nValidSubap
+   .. attribute:: nValidSubaperture
       :type: int
 
       Number of valid (illuminated) subapertures.
@@ -144,14 +144,20 @@ API reference
       :param src: Source or Asterism being propagated.
       :type src: Source or Asterism
 
-   .. method:: set_weighted_centroiding_map(weight_map)
+   .. method:: set_weighted_centroiding_map(src, is_lgs, is_gaussian, fwhm_factor, sh_data=None)
 
-      Set a custom 2-D centroiding weight map for the spots. Recalibrates signal units afterwards.
+      Compute a 2-D weighting map (stored in ``weighting_map``) for a weighted centre of gravity, then re-calibrate the reference signal and signal units.
 
-      :param weight_map: 2-D weight array of shape ``(n_pix_subap, n_pix_subap)``.
-      :type weight_map: numpy.ndarray
+      :param src: Source (or Asterism) whose spots define the weighting map.
+      :type src: Source or Asterism
+      :param is_lgs: If ``True``, the map follows the elongation of each LGS spot; if ``False``, the same Gaussian map is used for every lenslet.
+      :type is_lgs: bool
+      :param is_gaussian: Only with ``is_lgs=True``: ``True`` for an elongated Gaussian per lenslet, ``False`` for a map based on the Na profile.
+      :type is_gaussian: bool
+      :param fwhm_factor: With ``is_lgs=True``, a scalar multiplying the FWHM of the LGS spots. With ``is_lgs=False``, the FWHM in fraction of the pixel scale: a scalar (symmetric) or a list (asymmetric).
+      :type fwhm_factor: float or list
 
-   .. method:: set_slopes_units()
+   .. method:: set_slopes_units(src=None, tomographic_reconstructor=None, dm=None)
 
       Recalibrate the signal unit conversion factor (called automatically after :meth:`set_weighted_centroiding_map`).
 

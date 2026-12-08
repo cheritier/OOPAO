@@ -18,6 +18,12 @@ Quick start
    from OOPAO.Source import Source
    from OOPAO.Asterism import Asterism
 
+   from OOPAO.Telescope import Telescope
+
+   # off-axis sources must lie inside the telescope field of view:
+   # Telescope(..., fov=fov_arcsec) with fov_arcsec >= 2 x the largest zenith angle
+   tel = Telescope(resolution=120, diameter=8, fov=60)
+
    src_on  = Source('H', magnitude=8, coordinates=[0, 0])
    src_gs1 = Source('R', magnitude=9, coordinates=[30, 0])
    src_gs2 = Source('R', magnitude=9, coordinates=[30, 120])
@@ -34,12 +40,14 @@ Quick start
 API reference
 -------------
 
-.. class:: Asterism(list_src)
+.. class:: Asterism(list_src, is_single_source=False)
 
    Collection of :class:`~OOPAO.Source.Source` objects for multi-source simulations.
 
    :param list_src: List of :class:`~OOPAO.Source.Source` objects. May mix NGS and LGS types.
    :type list_src: list[Source]
+   :param is_single_source: How a WFS measures the asterism. ``False`` (default): each source is measured independently, as if it were on-axis, giving one signal per source. ``True``: the sources are propagated with their off-axis tip/tilt and their frames are summed into a single measurement (e.g. an extended object).
+   :type is_single_source: bool
 
    **Key properties**
 

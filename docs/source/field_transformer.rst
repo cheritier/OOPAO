@@ -27,10 +27,10 @@ Quick start
 API reference
 -------------
 
-.. class:: FieldTransformer(src, shift_x=None, shift_y=None, rotation_angle=None, anamorphosisAngle=None, tangentialScaling=None, radialScaling=None, remove_edge_effects=True)
+.. class:: FieldTransformer(src, shift_x=None, shift_y=None, rotation_angle=None, anamorphosisAngle=None, tangentialScaling=None, radialScaling=None, remove_edge_effects=True, order=1)
 
    Geometric EM field transformer for individual sources.
-   The class acts on both the :attrib:`intensity` and :attrib:`phase` of each source.
+   The class acts on both the ``intensity`` and the ``phase`` of each source.
 
    :param src: Source or Asterism to transform.
    :type src: Source or Asterism
@@ -48,6 +48,8 @@ API reference
    :type radialScaling: list[float] or None
    :param remove_edge_effects: If ``True``, suppress edge artefacts near pupil borders after sub-pixel shifts. Default ``True``.
    :type remove_edge_effects: bool
+   :param order: Spline interpolation order of the geometric transformation (0: nearest, 1: bilinear, 3: cubic). Default ``1``.
+   :type order: int
 
    **Operator summary**
 

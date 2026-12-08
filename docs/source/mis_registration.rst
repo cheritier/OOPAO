@@ -19,6 +19,8 @@ Six independent degrees of freedom are modelled:
 * **radialScaling** — radial magnification as a fractional offset (0 = no scaling).
 * **tangentialScaling** — tangential magnification as a fractional offset.
 
+A ``magnification`` shortcut moves both ``radialScaling`` and ``tangentialScaling`` by the same amount (setting it to ``v`` shifts both scalings by ``v`` minus its previous value).
+
 Quick start
 ~~~~~~~~~~~
 
@@ -46,7 +48,7 @@ API reference
    :param param: Initialisation source. Can be:
 
       * ``None`` — all parameters set to zero (default).
-      * ``dict`` — keys ``'rotationAngle'``, ``'shiftX'``, ``'shiftY'``, ``'anamorphosisAngle'``, ``'tangentialScaling'``, ``'radialScaling'``.
+      * ``dict`` — keys ``'rotationAngle'``, ``'shiftX'``, ``'shiftY'``, ``'anamorphosisAngle'``, ``'tangentialScaling'``, ``'radialScaling'`` (all required) and optionally ``'magnification'``, applied on top of the scalings.
       * Another :class:`MisRegistration` object — copies all parameters.
 
    :type param: None, dict, or MisRegistration
@@ -83,6 +85,11 @@ API reference
 
       Tangential magnification offset (0.0 = no scaling).
 
+   .. attribute:: magnification
+      :type: float
+
+      Isotropic scaling shortcut, included in :attr:`radialScaling` and :attr:`tangentialScaling`.
+
    .. attribute:: misRegName
       :type: str
 
@@ -90,4 +97,4 @@ API reference
 
    **Operators**
 
-   ``+`` and ``-`` are overloaded to add or subtract two :class:`MisRegistration` objects component-wise.
+   ``+`` and ``-`` are overloaded to add or subtract two :class:`MisRegistration` objects component-wise; ``==`` compares all parameters. ``as_array()`` returns the parameters as a NumPy array.

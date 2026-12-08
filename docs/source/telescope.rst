@@ -108,9 +108,9 @@ API reference
       Binary 2-D pupil mask (1 inside aperture, 0 outside).
 
    .. attribute:: pupilLogical
-      :type: numpy.ndarray
+      :type: tuple
 
-      1-D boolean index of valid (illuminated) pixels, used to vectorise operations over the pupil.
+      Indices of the valid (illuminated) pixels in the flattened pupil (output of ``np.where``), used to vectorise operations over the pupil.
 
    .. attribute:: pixelArea
       :type: int
@@ -123,7 +123,7 @@ API reference
       Physical size of one pixel in metres (``diameter / resolution``).
 
    .. attribute:: src
-      :type: Source or Asterism
+      :type: Source
 
       Reference to the last source (or asterism) propagated through this telescope.
 
@@ -154,16 +154,20 @@ API reference
       :param offset_Y: Per-vane Y offset in metres. Default ``None`` (no offset).
       :type offset_Y: list[float] or None
 
-   .. method:: computePSF(zeroPaddingFactor)
+   .. method:: computePSF(zeroPaddingFactor=2, detector=None, img_resolution=None)
 
       Compute the PSF as the squared modulus of the Fourier transform of the complex pupil field. Result stored in :attr:`PSF`.
 
-      :param zeroPaddingFactor: Zero-padding factor applied before the FFT. A value of 2 yields Shannon-sampled PSFs.
+      :param zeroPaddingFactor: Zero-padding factor applied before the FFT. A value of 2 (default) yields Shannon-sampled PSFs.
       :type zeroPaddingFactor: int
+      :param detector: Detector whose ``psf_sampling`` sets the sampling (used by ``src * tel * cam``). Default ``None``.
+      :type detector: Detector or None
+      :param img_resolution: Size in pixels of the output image (cropped). Default ``None`` (full padded size).
+      :type img_resolution: int or None
 
    .. method:: resetOPD()
 
-      Set :attr:`OPD` to zero. Retained for backward compatibility.
+      **Deprecated** (emits a warning): re-propagates ``tel.src`` through the telescope, i.e. ``tel.src ** tel``. Use ``src ** tel`` instead.
 
    .. method:: print_optical_path()
 

@@ -24,14 +24,12 @@ Quick start
    gsc = GainSensingCamera(wfs.mask, modal_basis, n_jobs=10)
 
    # 3. Calibrate (flat wavefront)
-   tel.resetOPD()
-   tel * wfs
+   ngs ** tel * wfs
    wfs * wfs.focal_plane_camera
    wfs.focal_plane_camera * gsc      # first call = calibration
 
    # 4. Measure optical gains on turbulence
-   tel.OPD = atm.OPD.copy()
-   tel * wfs
+   ngs ** atm * tel * wfs
    wfs * wfs.focal_plane_camera
    wfs.focal_plane_camera * gsc      # subsequent calls = estimation
 
@@ -55,19 +53,17 @@ API reference
 
    .. method:: calibration(frame)
 
-      Perform GSC calibration from a reference focal-plane frame (flat wavefront). Must be called before :meth:`get_optical_gains`.
+      Perform GSC calibration from a reference focal-plane frame (flat wavefront). Must be called before :meth:`compute_optical_gains`. Sets :attr:`og` to ones.
 
       :param frame: Reference PSF frame from ``wfs.focal_plane_camera``.
       :type frame: numpy.ndarray
 
-   .. method:: get_optical_gains(frame)
+   .. method:: compute_optical_gains(frame)
 
-      Estimate optical gains from a focal-plane PSF frame.
+      Estimate optical gains from a focal-plane PSF frame and store them in :attr:`og` (nothing is returned).
 
       :param frame: Current PSF frame.
       :type frame: numpy.ndarray
-      :returns: Per-mode optical gain vector.
-      :rtype: numpy.ndarray
 
    .. method:: reset_calibration()
 
@@ -78,7 +74,7 @@ API reference
    .. attribute:: og
       :type: numpy.ndarray
 
-      Per-mode optical gain vector (populated after the first post-calibration call).
+      Per-mode optical gain vector: ones after :meth:`calibration`, then the estimate of the last :meth:`compute_optical_gains` call.
 
    .. attribute:: n_modes
       :type: int

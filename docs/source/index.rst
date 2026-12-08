@@ -10,8 +10,10 @@ OOPAO is a Python end-to-end Adaptive Optics (AO) simulation framework inspired 
    # Minimal closed-loop snippet
    ngs = Source('H', magnitude=8)
    tel = Telescope(resolution=240, diameter=8.0, samplingTime=1e-3)
+   ngs * tel                     # the atmosphere and the WFS need a source on the telescope
    atm = Atmosphere(tel, r0=0.15, L0=25, windSpeed=[10], fractionalR0=[1],
                     windDirection=[0], altitude=[0])
+   atm.initializeAtmosphere(tel)
    dm  = DeformableMirror(tel, nSubap=20)
    wfs = Pyramid(20, tel, modulation=3, lightRatio=0.5)
 

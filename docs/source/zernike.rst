@@ -41,12 +41,12 @@ API reference
 
    **Methods**
 
-   .. method:: computeZernike(telObject, remove_piston=1)
+   .. method:: computeZernike(telObject2, remove_piston=1)
 
       Compute the Zernike modes and store results in :attr:`modes` and :attr:`modesFullRes`.
 
-      :param telObject: Telescope object.
-      :type telObject: Telescope
+      :param telObject2: Telescope object.
+      :type telObject2: Telescope
       :param remove_piston: Number of leading modes to skip (default ``1`` skips piston).
       :type remove_piston: int
 

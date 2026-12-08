@@ -18,7 +18,7 @@ When ``atm.relay(ngs)`` is called, it updates the **source's** OPD and EM field 
 
 .. note::
 
-   The atmosphere does **not** advance its phase screens automatically during propagation. :meth:`update` must be called explicitly at the start of each loop iteration before propagating.
+   The atmosphere must be initialised with :meth:`~Atmosphere.initializeAtmosphere` before use, and it does **not** advance its phase screens automatically during propagation: :meth:`~Atmosphere.update` must be called explicitly at the start of each loop iteration before propagating.
 
 The legacy ``tel + atm`` coupling (which updated ``tel.OPD`` directly) is retained for **backward compatibility only**. New code should always use the chain syntax above.
 
@@ -55,12 +55,13 @@ Quick start
        windDirection = [0.0, 45.0],   # [deg] per layer
        altitude      = [0.0, 5000.0], # [m] per layer
    )
+   atm.initializeAtmosphere(tel)        # builds the phase screens (required)
 
    # Closed-loop example
    for i in range(nLoop):
-       atm.update()                         # advance phase screens
-       ngs ** atm * tel * wfs               # reset, then propagate
-       dm.coefs -= gain * M2C @ wfs.signal  # apply correction
+       atm.update()                                        # advance phase screens
+       ngs ** atm * tel * dm * wfs                         # reset, then propagate
+       dm.coefs -= gain * M2C @ reconstructor @ wfs.signal # apply correction
 
    # Inject a user-defined OPD instead of turbulence
    atm.update(my_opd_map)       # positional
@@ -77,7 +78,7 @@ Quick start
 API reference
 -------------
 
-.. class:: Atmosphere(telescope, r0, L0, windSpeed, fractionalR0, windDirection, altitude, src=None, param=None, elevation=90.0, mode=2, angular_spectrum_propagation=False, geometric_phase_backup=False, unwrap_diffractive_phase=False, rytov_var=None, rytov_wvl=500e-9)
+.. class:: Atmosphere(telescope, r0, L0, windSpeed, fractionalR0, windDirection, altitude, src=None, param=None, elevation=90.0, mode=2, angular_spectrum_propagation=False, geometric_phase_backup=False, unwrap_diffractive_phase=False, rytov_var=None, rytov_wvl=500e-9, t_boiling=None)
 
    Multi-layer turbulent atmosphere with Von Kármán statistics.
 
@@ -101,7 +102,7 @@ API reference
    :type param: object or None
    :param elevation: Telescope elevation in degrees. Scales effective r0 and layer altitudes. Default ``90.0`` (zenith).
    :type elevation: float
-   :param mode: Spectral model for phase screen generation. ``1`` uses aotools; ``2`` uses the OOPAO internal model (default).
+   :param mode: Phase-screen generation of :meth:`generateNewPhaseScreen`. ``2`` (default): FFT screens with sub-harmonics; any other value except ``1``: FFT screens without sub-harmonics. ``1`` (aotools) is no longer supported and raises an error.
    :type mode: int
    :param angular_spectrum_propagation: If ``True``, enables diffractive propagation and scintillation computation. Default ``False``.
    :type angular_spectrum_propagation: bool
@@ -113,6 +114,8 @@ API reference
    :type rytov_var: float or None
    :param rytov_wvl: Wavelength at which the Rytov variance is computed, in metres. Default ``500e-9``.
    :type rytov_wvl: float
+   :param t_boiling: Boiling time constant in seconds (one value, or one per layer). When set, each phase screen also decorrelates in time following a first-order auto-regressive process on top of the frozen flow. Default ``None`` (frozen flow only).
+   :type t_boiling: float, list[float] or None
 
    **Key properties**
 
@@ -176,16 +179,25 @@ API reference
          atm.update(my_opd_map)       # positional
          atm.update(OPD=my_opd_map)   # keyword
 
-   .. method:: generateNewPhaseScreen(seed)
+   .. method:: initializeAtmosphere(telescope=None, compute_covariance=True)
+
+      Build the phase screens and covariance matrices for the given telescope. Must be called once before :meth:`update` or any propagation; calling it again resets the atmosphere to its initial state.
+
+      :param telescope: Telescope object.
+      :type telescope: Telescope
+      :param compute_covariance: Compute the covariance matrices needed to move the layers. Set to ``False`` for static phase screens only. Default ``True``.
+      :type compute_covariance: bool
+
+   .. method:: generateNewPhaseScreen(seed=None)
 
       Regenerate all phase screens from a new random seed.
 
-      :param seed: Random seed.
-      :type seed: int
+      :param seed: Random seed. Default ``None`` (derived from the current time).
+      :type seed: int or None
 
-   .. method:: display()
+   .. method:: display_atm_layers(layer_index=None, fig_index=None, list_src=None)
 
-      Display the current phase screen for each layer as a matplotlib figure.
+      Display the phase screen of each layer (and the footprint of the sources in ``list_src``) as a matplotlib figure.
 
    **Operator summary**
 
@@ -198,7 +210,8 @@ API reference
    +----------------------+-----------------------------------------------------------+
    | ``ngs ** atm * tel`` | Full reset + atmospheric phase + pupil applied by tel     |
    +----------------------+-----------------------------------------------------------+
-   | ``tel + atm``        | Legacy: ``tel.OPD`` mirrors ``atm.OPD`` (avoid in new code)|
+   | ``tel + atm``        | Legacy: ``tel.OPD`` mirrors ``atm.OPD`` (avoid in new     |
+   |                      | code)                                                     |
    +----------------------+-----------------------------------------------------------+
    | ``tel - atm``        | Legacy: decouple atmosphere from telescope                |
    +----------------------+-----------------------------------------------------------+

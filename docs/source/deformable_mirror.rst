@@ -19,7 +19,7 @@ Key concepts
 
 * **Fried geometry** — actuators are placed at subaperture corners, with ``nSubap + 1`` actuators across the diameter.
 * **Mechanical coupling** — Gaussian sigma is set so that the deformation at distance ``pitch`` from a pushed actuator equals ``mechCoupling`` (default 0.35).
-* **coefs** — the actuator command vector. Setting ``dm.coefs = vec`` immediately recomputes :attr:`OPD`.
+* **coefs** — the actuator command vector. Setting ``dm.coefs = vec`` immediately recomputes :attr:`~DeformableMirror.OPD`.
 * **Mis-registration** — a :class:`~OOPAO.MisRegistration.MisRegistration` object applies rotation, shift, and scaling to the influence functions at construction time.
 
 Quick start
@@ -41,12 +41,12 @@ Quick start
    dm.coefs = cmd
 
    # Propagate through the DM
-   tel * dm   # tel.OPD += dm.OPD
+   ngs ** tel * dm   # adds dm.OPD to the OPD of the source ngs
 
 API reference
 -------------
 
-.. class:: DeformableMirror(telescope, nSubap, mechCoupling=0.35, coordinates=None, pitch=None, modes=None, misReg=None, M4_param=None, nJobs=30, nThreads=20, print_dm_properties=True, floating_precision=64, altitude=None, flip=False, flip_lr=False, sign=1, actuator_selection=None)
+.. class:: DeformableMirror(telescope, nSubap, mechCoupling=0.35, coordinates=None, pitch=None, modes=None, misReg=None, M4_param=None, nJobs=30, nThreads=20, print_dm_properties=True, floating_precision=64, altitude=None, flip=False, flip_lr=False, sign=1, actuator_selection=None, user_defined_influence_functions_tag=None)
 
    Deformable mirror with Gaussian or user-defined influence functions.
 
@@ -88,13 +88,15 @@ API reference
       * Scalar — selected by standard deviation of influence function within the pupil (threshold = scalar).
       * ``[r_inner, r_outer]`` — selected by radial distance ``r_inner < r < r_outer``.
    :type actuator_selection: None, float, or list[float]
+   :param user_defined_influence_functions_tag: Free label stored on the DM (e.g. the ``name_system`` of user-defined influence functions passed through ``modes``, see :doc:`influence_functions`). It does not change the computation. Default ``None``.
+   :type user_defined_influence_functions_tag: str or None
 
    **Key properties**
 
    .. attribute:: coefs
       :type: numpy.ndarray or float
 
-      Actuator command vector in metres (units of the influence functions). Setting this property immediately recomputes :attr:`OPD`. Accepts a scalar (broadcasts to all valid actuators) or a 1-D array of length :attr:`nValidAct`.
+      Actuator command vector in metres (units of the influence functions). Setting this property immediately recomputes :attr:`OPD`. Accepts a 1-D array of length :attr:`nValidAct`, a 2-D array ``(nValidAct, n)`` (giving a cube of ``n`` OPDs), or the scalar ``0`` to flatten the mirror. Other scalars are rejected.
 
    .. attribute:: OPD
       :type: numpy.ndarray
@@ -147,7 +149,7 @@ API reference
          and expects a 1-D array of length :attr:`nValidAct`. Use :meth:`set_coefs_value` when
          updating individual actuators; use ``dm.coefs`` when applying a full modal correction.
 
-   .. method:: display()
+   .. method:: display_dm(fig_index=None, list_src=None, input_opd=None)
 
       Show the current OPD map and actuator grid in a matplotlib figure.
 
@@ -156,7 +158,7 @@ API reference
    +-------------------+-----------------------------------------------+
    | Expression        | Effect                                        |
    +===================+===============================================+
-   | ``tel * dm``      | Add ``dm.OPD`` to ``tel.OPD``                 |
+   | ``ngs * dm``      | Add ``dm.OPD`` to the OPD of ``ngs``          |
    +-------------------+-----------------------------------------------+
    | ``src * tel * dm``| Full propagation: source → telescope → DM     |
    +-------------------+-----------------------------------------------+

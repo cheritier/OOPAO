@@ -12,8 +12,8 @@ Key concepts
 ~~~~~~~~~~~~
 
 * **Integration time** — if ``integrationTime`` equals the AO sampling time, each frame is independent. If longer, frames are co-added into a buffer and read out once integration is complete.
-* **Noise model** — photon noise is Poisson-distributed; readout noise is Gaussian. EMCCD and CMOS excess noise are modelled when ``sensor`` and ``gain`` are set appropriately.
-* **Quantisation** — if ``bits`` is set, pixel values are rounded to the nearest digital number.
+* **Noise model** — photon noise is Poisson-distributed; readout noise is Gaussian. For ``sensor='EMCCD'`` the multiplication noise is modelled and the ``gain`` is applied before the analog-to-digital conversion. ``'CCD'`` and ``'CMOS'`` are currently modelled identically.
+* **Quantisation** — if ``bits`` is set, pixel values are converted to digital numbers between 0 and ``2**bits - 1`` (scaled by ``FWC`` when it is set, otherwise by the frame maximum).
 * **Full Well Capacity** — if ``FWC`` is set, pixels saturate at that electron count.
 * **PSF sampling** — when used as a PSF camera (``tel * cam``), the ``psf_sampling`` parameter controls the FFT zero-padding factor.
 
@@ -63,9 +63,9 @@ API reference
    :param output_precision: Output array dtype precision override. Default ``None``.
    :type output_precision: int or None
    :param FWC: Full Well Capacity in electrons. Pixels exceeding this value saturate. ``None`` disables saturation. Default ``None``.
-   :type FWC: int or None
+   :type FWC: int, float or None
    :param gain: Detector gain. For ``sensor='EMCCD'``, sets the EM multiplication gain. Default ``1``.
-   :type gain: int
+   :type gain: int or float
    :param sensor: Sensor type for noise modelling. One of ``'CCD'`` (default), ``'CMOS'``, or ``'EMCCD'``.
    :type sensor: str
    :param QE: Quantum efficiency (0–1). Applied as a multiplicative factor on photon counts. Default ``1.0``.
@@ -74,13 +74,13 @@ API reference
    :type binning: int
    :param psf_sampling: Zero-padding factor for FFT when computing PSFs from a Telescope. ``2`` = Shannon sampling (default).
    :type psf_sampling: float
-   :param darkCurrent: Dark current in electrons per pixel per second. Default ``0.0``.
+   :param darkCurrent: Dark current in electrons per pixel per second, applied (with its shot noise) over the exposure of each readout: one AO frame when ``integrationTime`` is ``None``, ``integrationTime`` otherwise. Default ``0.0``.
    :type darkCurrent: float
    :param readoutNoise: Readout noise standard deviation in electrons per pixel. Default ``0``.
    :type readoutNoise: float
    :param photonNoise: If ``True``, apply Poisson photon noise to each frame. Default ``False``.
    :type photonNoise: bool
-   :param backgroundNoise: If ``True``, apply background noise using :attr:`backgroundFlux`. Default ``False``.
+   :param backgroundNoise: If ``True``, apply background noise using ``backgroundFlux``. Default ``False``.
    :type backgroundNoise: bool
    :param backgroundFlux: 2-D background photon map to add to each frame when ``backgroundNoise=True``. Default ``None``.
    :type backgroundFlux: numpy.ndarray or None
@@ -94,9 +94,9 @@ API reference
    .. attribute:: frame
       :type: numpy.ndarray
 
-      Current detector readout frame (in electrons or digital numbers, depending on ``bits``).
+      Current detector readout frame (in electrons or digital numbers, depending on ``bits``). With ``OOPAO_GPU_RESIDENT=1`` on a CUDA backend, the frame stays on the GPU as a CuPy array: use ``frame.get()`` or ``OOPAO.runtime.to_numpy(frame)`` before plotting or saving it.
 
-   .. attribute:: buffer_frames
+   .. attribute:: buffer_frame
       :type: list
 
       Accumulated frames during long integrations (cleared on readout).
@@ -118,5 +118,7 @@ API reference
    +===================+===================================================+
    | ``tel * cam``     | Compute PSF and store in ``cam.frame``            |
    +-------------------+---------------------------------------------------+
-   | ``wfs * cam``     | Forward WFS focal-plane image to camera           |
+   | ``wfs * cam``     | Forward the WFS detector-plane intensity to       |
+   |                   | ``cam`` (``wfs * wfs.focal_plane_camera``: the    |
+   |                   | focal-plane image)                                |
    +-------------------+---------------------------------------------------+

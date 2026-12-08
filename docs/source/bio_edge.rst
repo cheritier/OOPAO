@@ -13,7 +13,7 @@ Like the Pyramid, it supports tip-tilt modulation, multiple post-processing mode
 API reference
 -------------
 
-.. class:: BioEdge(nSubap, telescope, modulation, lightRatio, postProcessing='slopesMaps', n_pix_separation=2.0, n_pix_edge=None, calibModulation=50.0, extraModulationFactor=0, binning=1, nTheta_user_defined=None, userValidSignal=None, grey_width=0, grey_length=False, delta_theta=0.0, user_modulation_path=None, quadrants_numbering=[0, 1, 2, 3])
+.. class:: BioEdge(nSubap, telescope, modulation, lightRatio, postProcessing='slopesMaps', n_pix_separation=2.0, n_pix_edge=None, calibModulation=50.0, extraModulationFactor=0, binning=1, nTheta_user_defined=None, userValidSignal=None, grey_width=0, grey_length=False, delta_theta=0.0, user_modulation_path=None, quadrants_numbering=[0, 1, 2, 3], polarization_leakage_factor=0.0)
 
    Bi-O Edge Wavefront Sensor.
 
@@ -49,19 +49,19 @@ API reference
    :type delta_theta: float
    :param user_modulation_path: Custom modulation path as ``[[x, y], ...]`` in λ/D. Default ``None``.
    :type user_modulation_path: list or None
-   :param quadrants_numbering: Ordering of the four detector quadrants. Default ``[0, 1, 2, 3]``.
+   :param quadrants_numbering: Which edge mask feeds each pupil image. Image ``k`` (0: top-left, 1: top-right, 2: bottom-left, 3: bottom-right) is produced by mask ``quadrants_numbering[k]``, where masks 0/1 are the two complementary vertical knife edges and 2/3 the two complementary horizontal ones. Default ``[0, 1, 2, 3]``.
    :type quadrants_numbering: list[int]
+   :param polarization_leakage_factor: Fraction of the light leaking through the opaque side of the edge masks (0 = ideal masks). Default ``0.0``.
+   :type polarization_leakage_factor: float
 
-   **Key properties** (same as :class:`~OOPAO.Pyramid.Pyramid`)
+   With ``postProcessing='slopesMaps'``, the x signal is the difference between the two vertical-edge images and the y signal the difference between the two horizontal-edge images, normalised by the mean flux of the four images.
 
-   * :attr:`signal` — 1-D WFS signal vector.
-   * :attr:`cam` — built-in :class:`~OOPAO.Detector.Detector`.
-   * :attr:`nSignal` — length of signal vector.
+   **Key properties** (same as :class:`~OOPAO.Pyramid.Pyramid`): ``signal`` (1-D WFS signal vector), ``signal_2D``, ``nSignal`` (length of the signal vector) and ``cam`` (built-in :class:`~OOPAO.Detector.Detector`).
 
    **Operator summary**
 
-   +-------------------+--------------------------------------------+
-   | Expression        | Effect                                     |
-   +===================+============================================+
-   | ``tel * wfs``     | Propagate OPD through the Bi-O Edge sensor |
-   +-------------------+--------------------------------------------+
+   +--------------------+-------------------------------------------+
+   | Expression         | Effect                                    |
+   +====================+===========================================+
+   | ``ngs * tel * wfs``| Propagate through telescope then Bi-O Edge|
+   +--------------------+-------------------------------------------+
