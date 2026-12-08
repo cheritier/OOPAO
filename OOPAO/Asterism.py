@@ -35,7 +35,8 @@ def _object_array(items):
 
 class Asterism:
     def __init__(self,
-                 list_src: list):
+                 list_src: list,
+                 is_single_source=False):
         """
         ************************** REQUIRED PARAMETERS **************************
 
@@ -82,6 +83,7 @@ class Asterism:
         self.tag = 'asterism'
         self.type = 'asterism'
         self.wavelength = self.src[0].wavelength
+        self.is_single_source = is_single_source
 
     @property
     def laser_coordinates(self):

@@ -129,6 +129,8 @@ def to_numpy(array):
 
 def stack_squeeze(items):
     """np.squeeze(np.array(items)), keeping GPU arrays on the GPU."""
+    if len(items) > 0 and all(item is None for item in items):
+        return None
     xp, gpu = array_backend()
     if gpu and len(items) > 0 and all(isinstance(item, xp.ndarray) for item in items):
         return xp.squeeze(xp.stack(items))

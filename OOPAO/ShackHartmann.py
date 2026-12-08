@@ -10,6 +10,7 @@ from .tools.tools import bin_ndarray, gaussian_2D, warning, OopaoError, emptyCla
 from joblib import Parallel, delayed
 import scipy.fft
 from scipy import signal as sg
+import copy
 from .OPD_map import OPD_map
 
 from .runtime import array_backend, precision_bits
@@ -344,6 +345,10 @@ class ShackHartmann:
                                                                                                                                                                      sh_data=self.sh_data['src_'+str(i_src)])
             else:
                 self.is_LGS = False
+        if self._is_single_frame(self.src):
+            _, sh_integrate = self._single_frame_sh_data(self.src_list)
+            self.nSignal = 2 * sh_integrate.nValidSubaperture
+        
         # initialize the WFS (reference signal acquisition and slopes units calibration)
         self.initialize_wfs()
         return
@@ -412,9 +417,10 @@ class ShackHartmann:
         for i_src, src in enumerate(self.src_list):
             self.sh_data['src_'+str(i_src)].reference_signal_2D = 0
         self.relay(self.src)
-        self.reference_signal_2D = np.squeeze(np.asarray(self.signal_2D))
-        if len(self.src_list) == 1:
-            self.sh_data['src_'+str(i_src)].reference_signal_2D = self.signal_2D
+        self.reference_signal_2D = np.asarray(self.signal_2D)
+        if len(self.src_list) == 1 or self._is_single_frame(self.src):
+            for i_src, src in enumerate(self.src_list):
+                self.sh_data['src_'+str(i_src)].reference_signal_2D = self.signal_2D
         else:
             for i_src, src in enumerate(self.src_list):
                 self.sh_data['src_'+str(i_src)].reference_signal_2D = self.signal_2D[i_src, :, :]
@@ -428,20 +434,99 @@ class ShackHartmann:
         # print SHWFS propeties
         self.print_properties()
         return
-
+    
+    def _stack_sources(self, items):
+        """One entry per source: the entry itself for a single source, else stacked on a new first axis."""
+        return np.asarray(items[0]) if len(items) == 1 else np.stack([np.asarray(i) for i in items])
+    
     def relay(self, src):
         if src.tag == 'source':
             self.src_list = [src]
         elif src.tag == 'asterism':
             self.src_list = src.src
-        if self._can_batch_sources(self.src_list):
+        if self._is_single_frame(src):
+            signal_2D_list, signal_list, frames_list = self._relay_single_frame(self.src_list)
+        elif self._can_batch_sources(self.src_list):
             signal_2D_list, signal_list, frames_list = self._relay_batch(self.src_list)
         else:
             signal_2D_list, signal_list, frames_list = self._relay_sequential(self.src_list)
-        self.signal_2D = np.asarray(np.squeeze(signal_2D_list))
+        self.signal_2D = self._stack_sources(signal_2D_list)
         self.signal = np.concatenate(signal_list)
         if self.is_geometric is False:
-            self.cam.frame = np.squeeze(np.array(frames_list))
+            self.cam.frame = self._stack_sources(frames_list)
+    
+    def _is_single_frame(self, src):
+        """True if all the sources of the asterism are summed on one detector frame."""
+        return (src.tag == 'asterism' and getattr(src, 'is_single_source', False)
+                and self.is_geometric is False
+                and all(np.ndim(s.phase) == 2 for s in src.src))
+    
+    def _single_frame_sh_data(self, src_list):
+        """(sh_data used to measure each source, sh_data used for the integration/centroiding).
+        Same mask for all the sources: their own sh_data. Different masks: a copy of src_0's with the union mask."""
+        sh_list = [self.sh_data['src_'+str(i)] for i in range(len(src_list))]
+        masks = [s.valid_subapertures_1D for s in sh_list]
+        cache = getattr(self, '_single_frame_cache', None)
+        if cache is not None and len(cache[0]) == len(masks) and all(a is b for a, b in zip(cache[0], masks)):
+            return cache[1]
+        if all(np.array_equal(masks[0], m) for m in masks[1:]):
+            result = (sh_list, sh_list[0])
+        else:
+            if self.is_LGS or any(np.ndim(s.weighting_map) > 0 for s in sh_list):
+                raise OopaoError('is_single_source with different valid subapertures per source is not supported with LGS spots or a weighted centroiding map')
+            union = np.any(masks, axis=0)
+            sh_u = copy.copy(sh_list[0])
+            sh_u.valid_subapertures_1D = union.copy()
+            sh_u.valid_subapertures = union.reshape(self.nSubap, self.nSubap)
+            sh_u.validLenslets_x, sh_u.validLenslets_y = np.where(sh_u.valid_subapertures)
+            sh_u.valid_signal_2D = np.concatenate((sh_u.valid_subapertures, sh_u.valid_subapertures))
+            sh_u.nValidSubaperture = int(union.sum())
+            result = ([sh_u]*len(src_list), sh_u)
+        self._single_frame_cache = (masks, result)
+        return result
+        
+    def _off_axis_phase(self, src):
+        """Tip/tilt phase [rad] across the pupil for the off-axis position of a source.
+        src.coordinates = [radius in arcsec, angle in degree], same convention as the Pyramid."""
+        r, theta = src.coordinates[0], np.deg2rad(src.coordinates[1])
+        if r == 0:
+            return 0
+        # arcsec -> lambda/D (1 lambda/D = 2 pi rad peak-to-valley across the pupil = 1 spot-FWHM-scale shift per lenslet)
+        to_ld = self.telescope.D / (self.rad2arcsec * src.wavelength)
+        x_shift = r*np.sin(theta)*to_ld
+        y_shift = r*np.cos(theta)*to_ld
+        if getattr(self, '_tip_tilt_grid', None) is None:
+            v = np.linspace(-np.pi, np.pi, self.telescope.resolution, endpoint=False)
+            tip, tilt = np.meshgrid(v, v)
+            self._tip_tilt_grid = (xp.asarray(tip), xp.asarray(tilt))
+        tip, tilt = self._tip_tilt_grid
+        return y_shift*tip + x_shift*tilt
+    
+    def _relay_single_frame(self, src_list):
+        """All the sources are propagated to the lenslets with the tip/tilt of their off-axis position,
+        their spots are summed on a single camera frame (raw_data), and the detector noise + centroiding
+        are applied once."""
+        sh_measure, sh_integrate = self._single_frame_sh_data(src_list)
+        # the union-mask copy is made before the reference exists: keep its reference up to date
+        sh_integrate.reference_signal_2D = self.sh_data['src_0'].reference_signal_2D
+        r_max = max(s.coordinates[0] for s in src_list)
+        if r_max > self.max_fov_arcsec:
+            warning('A source is outside of the subaperture field of view (' + str(round(r_max, 2)) +
+                    ' arcsec > ' + str(round(self.max_fov_arcsec, 2)) + ' arcsec): its spots are cropped or wrap around.')
+        raw_sum = None
+        for src, sh_data in zip(src_list, sh_measure):
+            src.optical_path.append([self.tag, self])
+            phase_in = src.phase
+            phase_shifted = xp.asarray(phase_in) + self._off_axis_phase(src)
+            try:
+                # noiseless spots of this source in self.raw_data (no detector, no centroiding)
+                self.wfs_measure(phase_in=phase_shifted, src=src, sh_data=sh_data, integrate=False)
+            finally:
+                src.phase = phase_in          # do not leave the off-axis tilt on the source
+            raw_sum = self.raw_data.copy() if raw_sum is None else raw_sum + self.raw_data
+        self.raw_data = raw_sum
+        self.signal_2D, self.signal = self.wfs_integrate(src=src_list[0], sh_data=sh_integrate)
+        return [self.signal_2D], [self.signal], [self.cam.frame]
 
     def _can_batch_sources(self, src_list):
         return (self.parallel_sources and len(src_list) > 1 and self.is_geometric is False
@@ -458,8 +543,8 @@ class ShackHartmann:
             self.initialize_flux(src, sh_data=self.sh_data['src_'+str(i_src)])
             # compute the WFS measurements for the given src
             self.wfs_measure(phase_in=src.phase, src=src, sh_data=self.sh_data['src_'+str(i_src)])
-            signal_2D_list.append(np.squeeze(self.signal_2D))
-            signal_list.append(np.squeeze(self.signal))
+            signal_2D_list.append(self.signal_2D)
+            signal_list.append(self.signal)
             if self.is_geometric is False:
                 frames_list.append(self.cam.frame)
         return signal_2D_list, signal_list, frames_list
@@ -487,8 +572,8 @@ class ShackHartmann:
                 self.raw_data = self._spots_to_frame(intensity, sh_list[i_src])
                 self.maps_intensity = intensity
                 self.signal_2D, self.signal = self.wfs_integrate(src=src_list[i_src], sh_data=sh_list[i_src])
-                signal_2D_list.append(np.squeeze(self.signal_2D))
-                signal_list.append(np.squeeze(self.signal))
+                signal_2D_list.append(self.signal_2D)
+                signal_list.append(self.signal)
                 frames_list.append(self.cam.frame)
         return signal_2D_list, signal_list, frames_list
 

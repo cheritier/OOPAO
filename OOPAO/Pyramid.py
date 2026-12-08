@@ -150,8 +150,18 @@ class Pyramid:
             _ addition of eventual photon noise and readout noise
             _ computation of the Pyramid signals
 
-        If the tel.src object is an asterism of sources with the same wavelength, each source is propagated to the Pyramid.
-        The resulting intensities are summed incoherently before being integrated by the Pyramid camera.
+        If the tel.src object is an asterism, two modes exist, selected by asterism.is_single_source:
+
+            _ is_single_source=True: all the sources are propagated with the tip/tilt corresponding to their
+              off-axis position (src.coordinates) and their noiseless frames are summed incoherently in
+              wfs.raw_data. The detector noise is then added once and a single frame / signal is computed.
+            _ is_single_source=False: each source is measured independently, as if it were on-axis (one guide
+              star per measurement). src.coordinates is ignored. One frame and one signal are returned per
+              source: wfs.signal has shape (n_src, nSignal) and wfs.frames (n_src, N, N). All the sources must
+              share the wavelength used for the calibration.
+
+        The Pyramid is calibrated (reference signal and valid pixels) with a single source or a single-frame
+        asterism. Calibrating with a per-source asterism coupled is not supported and raises an error.
 
 
         ************************** PROPERTIES **************************
@@ -341,11 +351,12 @@ class Pyramid:
         self.compute_focal_plane = True
         # memory budget (bytes) for one batch of fields when running on the CPU
         self.cpu_batch_memory = 1e9
-        # focal-plane intensity summed over the last measurement (read by wfs*wfs.focal_plane_camera)
+        # focal-plane intensity of the last measurement (read by wfs*wfs.focal_plane_camera)
         self.modulation_camera_intensity = None
-        self._focal_plane_sum = None
         # batch size on the GPU, measured once from the free memory (reset when the modulation changes)
         self._max_batch_cache = None
+        # off-axis tip/tilt phase screens of the sources, keyed by (radius, angle, wavelength)
+        self._tilt_cache = {}
 
         # Creating the PWFS mask
         self.mask_computation()
@@ -366,7 +377,7 @@ class Pyramid:
         self.modulation = modulation
         self.wfs_calibration()
         self.src**self.telescope
-        self.wfs_measure(phase_in=self.src.phase)
+        self.relay(self.src)
         print(self)
 
     def mask_computation(self):
@@ -542,7 +553,14 @@ class Pyramid:
 
         return -m  # sign convention for backward compatibility
 
+    def _require_calibration_source(self):
+        """The reference signal and the valid pixels come from one frame: a per-source asterism has one per source."""
+        if self.src.tag == 'asterism' and not self._is_single_frame(self.src):
+            raise OopaoError('Calibration with a per-source asterism is not supported yet: '
+                             'calibrate with a single source or a single-frame asterism.')
+
     def initialization(self):
+        self._require_calibration_source()
         self.src**self.telescope
         if self.userValidSignal is None:
             if self.lightRatio == 0:
@@ -552,7 +570,7 @@ class Pyramid:
                 print('The valid pixel are selected on flux considerations')
                 # set the modulation to a large value
                 self.modulation = self.calibModulation
-                self.wfs_measure(phase_in=self.src.phase)
+                self.relay(self.src)
             # save initialization frame
             self.initFrame = self.cam.frame
 
@@ -600,6 +618,7 @@ class Pyramid:
             self.src**self.telescope
         else:
             self.src = src
+        self._require_calibration_source()
         # compute the refrence signals
         self.relay(self.src)
         reference_2D, reference = self.signalProcessing()
@@ -613,7 +632,7 @@ class Pyramid:
             print('WFS calibrated!')
         self.isCalibrated = True
         # re-applied the initial OPD
-        self.src.OPD = tmp_OPD
+        # self.src.OPD = tmp_OPD
         return
 
     def pyramid_transform(self, phase_in):
@@ -622,21 +641,17 @@ class Pyramid:
         wfs_measure no longer calls this method: it uses the batched path (_pyramid_transform_batch).
         """
         phase_in = xp.asarray(phase_in, dtype=self.precision)
-        # em field corresponding to phase_in
-        if np.ndim(self.src.OPD) == 2 or type(self.src.OPD) is list:
-            if self.modulation == 0:
-                em_field = self.maskAmplitude*xp.exp(1j*phase_in)
-            else:
-                em_field = self.maskAmplitude*xp.exp(1j*(xp.asarray(self.src.phase, dtype=self.precision)+phase_in))
-        else:
-            em_field = self.maskAmplitude*xp.exp(1j*phase_in)
-        return self._pyramid_transform_batch(em_field[None])[0]
+        # with a 2D OPD and a modulation, the phase of the source is added to phase_in
+        if (np.ndim(self.src.OPD) == 2 or type(self.src.OPD) is list) and self.modulation != 0:
+            phase_in = phase_in + xp.asarray(self.src.phase, dtype=self.precision)
+        intensity, _ = self._pyramid_transform_batch(self._em_field(self.src, phase_in)[None])
+        return intensity[0]
 
-    def _pyramid_transform_block(self, fields, workers=-1, per_field_focal_plane=False):
+    def _pyramid_transform_block(self, fields, workers=-1):
         """Propagate a (B, n, n) stack of pupil-plane EM fields through the Pyramid mask.
 
-        Returns the (B, N, N) intensities in the detector plane and, when compute_focal_plane is set,
-        the (N, N) focal-plane intensity summed over the stack (None otherwise).
+        Returns (intensity, focal_plane): the (B, N, N) intensities in the detector plane and the (B, N, N)
+        focal-plane intensity of each field (None when compute_focal_plane is False).
         """
         n = self.telescope.resolution
         pupil = slice(self.center - n//2, self.center + n//2)
@@ -658,39 +673,31 @@ class Pyramid:
         if self.compute_focal_plane:
             focal_plane = xp.abs(em_field_ft)
             xp.square(focal_plane, out=focal_plane)
-            if not per_field_focal_plane:
-                focal_plane = focal_plane.sum(axis=0)
         # Fourier filtering by the Pyramid mask and propagation to the detector plane
         em_field_ft *= self.mask
         intensity = xp.abs(ifft2(em_field_ft, **fft_kw))
         xp.square(intensity, out=intensity)
         return intensity, focal_plane
 
-    def _pyramid_transform_batch(self, fields, per_field_focal_plane=False):
-        """Propagate a (B, n, n) stack of pupil-plane EM fields; returns the (B, N, N) detector-plane intensities.
+    def _pyramid_transform_batch(self, fields):
+        """Propagate a (B, n, n) stack of pupil-plane EM fields.
+
+        Returns (intensity, focal_plane): the (B, N, N) detector-plane intensities and the (B, N, N) focal-plane
+        intensities (None when compute_focal_plane is False). Nothing is stored on the object.
 
         On the GPU the whole stack is processed in one batched call. On the CPU it is split into nJobs
         blocks run by threads (NumPy and SciPy release the GIL), each using single-threaded FFTs.
-        The focal-plane intensity is added to self._focal_plane_sum when it is being accumulated, or returned
-        for each field with per_field_focal_plane=True.
         """
         n_fields = fields.shape[0]
         n_blocks = 1 if self.gpu_available else max(1, min(self.nJobs, n_fields))
         if n_blocks == 1:
-            results = [self._pyramid_transform_block(fields, -1, per_field_focal_plane)]
-        else:
-            edges = np.linspace(0, n_fields, n_blocks + 1).astype(int)
-            results = Parallel(n_jobs=n_blocks, prefer='threads')(
-                delayed(self._pyramid_transform_block)(fields[a:b], 1, per_field_focal_plane) for a, b in zip(edges[:-1], edges[1:]))
-        intensity = results[0][0] if len(results) == 1 else xp.concatenate([r[0] for r in results], axis=0)
-        if per_field_focal_plane:
-            # focal-plane intensity of each field (batched sources)
-            return intensity, xp.concatenate([r[1] for r in results], axis=0)
-        if self._focal_plane_sum is not None:
-            for _, focal_plane in results:
-                if focal_plane is not None:
-                    self._focal_plane_sum += focal_plane
-        return intensity
+            return self._pyramid_transform_block(fields, -1)
+        edges = np.linspace(0, n_fields, n_blocks + 1).astype(int)
+        results = Parallel(n_jobs=n_blocks, prefer='threads')(
+            delayed(self._pyramid_transform_block)(fields[a:b], 1) for a, b in zip(edges[:-1], edges[1:]))
+        intensity = xp.concatenate([r[0] for r in results], axis=0)
+        focal_plane = None if results[0][1] is None else xp.concatenate([r[1] for r in results], axis=0)
+        return intensity, focal_plane
 
     def _max_batch(self):
         """Number of fields that can be propagated in one batch with the memory available."""
@@ -716,35 +723,35 @@ class Pyramid:
 
         Modulation point i multiplies the field by exp(1j*TT_i). Fields and modulation points are propagated
         together in batches sized from the memory available. If weights (length nTheta) are given, the
-        weighted sum is returned. Returns a (m, N, N) array on the active backend.
+        weighted sum is returned for the detector frames (the focal plane is always the plain sum).
+        Returns (frames, focal_plane): (m, N, N) arrays on the active backend, the second one summed over the
+        modulation points (None when compute_focal_plane is False).
         """
-        # one focal-plane image per field (batched sources) or a single one
-        per_field = self._focal_plane_sum is not None and self._focal_plane_sum.ndim == 3
         n_fields, n = em_fields.shape[0], self.telescope.resolution
         batch = self._max_batch()
         # modulation points per batch, and fields per batch (1 if a full modulation cycle does not fit)
         theta_step = min(self.nTheta, batch)
         field_step = max(1, batch // self.nTheta)
         frames = xp.zeros((n_fields, self.resolution, self.resolution), dtype=self.precision)
+        focal = (xp.zeros((n_fields, self.resolution, self.resolution), dtype=self.precision)
+                 if self.compute_focal_plane else None)
         for f0 in range(0, n_fields, field_step):
             f1 = min(f0 + field_step, n_fields)
             for t0 in range(0, self.nTheta, theta_step):
                 t1 = min(t0 + theta_step, self.nTheta)
                 fields = em_fields[f0:f1, None] * self._modulation_phasors(t0, t1)[None]
-                if per_field:
-                    intensity, focal_planes = self._pyramid_transform_batch(fields.reshape(-1, n, n), per_field_focal_plane=True)
-                    self._focal_plane_sum[f0:f1] += focal_planes.reshape((f1 - f0, t1 - t0) + focal_planes.shape[1:]).sum(axis=1)
-                    del focal_planes
-                else:
-                    intensity = self._pyramid_transform_batch(fields.reshape(-1, n, n))
+                intensity, focal_planes = self._pyramid_transform_batch(fields.reshape(-1, n, n))
                 del fields
+                if focal is not None:
+                    focal[f0:f1] += focal_planes.reshape((f1 - f0, t1 - t0, self.resolution, self.resolution)).sum(axis=1)
+                del focal_planes
                 intensity = intensity.reshape(f1 - f0, t1 - t0, self.resolution, self.resolution)
                 if weights is None:
                     frames[f0:f1] += intensity.sum(axis=1)
                 else:
                     frames[f0:f1] += xp.tensordot(intensity, weights[t0:t1], axes=([1], [0]))
                 del intensity
-        return frames
+        return frames, focal
 
     def _phase_modes(self, phase, start, stop):
         """Phase screens [start:stop] of a (n, n, n_modes) cube, as a (stop-start, n, n) array on the active backend."""
@@ -754,24 +761,25 @@ class Pyramid:
         chunk = backend.ascontiguousarray(backend.moveaxis(chunk, -1, 0), dtype=self.precision)
         return xp.asarray(chunk)
 
-    def _spatial_filter_diagnostics(self, phase):
-        """Store the focal-plane field and the spatially filtered pupil-plane field (for inspection only)."""
+    def _spatial_filter_diagnostics(self, em_field):
+        """Store the focal-plane field and the spatially filtered pupil-plane field (for inspection only).
+
+        em_field: (n, n) pupil-plane EM field of the measurement.
+        """
         n = self.telescope.resolution
         pupil = slice(self.center - n//2, self.center + n//2)
         support = xp.zeros((self.resolution, self.resolution), dtype=self.precision_complex)
-        support[pupil, pupil] = self.maskAmplitude * xp.exp(1j*xp.asarray(phase, dtype=self.precision))
+        support[pupil, pupil] = em_field
         em_field_ft = fft2(support*self.phasor)
         self.em_field_spatial_filter = self.convert_for_numpy(em_field_ft)
         self.pupil_plane_spatial_filter = self.convert_for_numpy(ifft2(em_field_ft*self._spatial_filter_xp))
 
-    def _store_focal_plane(self):
-        """Normalise the accumulated focal-plane intensity and keep it for wfs*wfs.focal_plane_camera."""
-        if self._focal_plane_sum is None:
-            self.modulation_camera_intensity = None
-            return
-        intensity = self._focal_plane_sum / self.resolution**2
-        self.modulation_camera_intensity = intensity if self.gpu_resident and self.isCalibrated else self.convert_for_numpy(intensity)
-        self._focal_plane_sum = None
+    def _finalize_focal_plane(self, focal):
+        """Normalise a focal-plane intensity (N, N) for wfs*wfs.focal_plane_camera. None stays None."""
+        if focal is None:
+            return None
+        intensity = focal / self.resolution**2
+        return intensity if self.gpu_resident and self.isCalibrated else self.convert_for_numpy(intensity)
 
     def _release_gpu_memory(self):
         """Give cached GPU memory (FFT plans, memory-pool blocks) back to the device after a large batched run."""
@@ -792,73 +800,88 @@ class Pyramid:
         self.wfs_measure(phase_in=telescope.src.phase)
         return
 
-    def wfs_integrate(self):
+    def wfs_integrate(self, n_photon=None):
         # propagate to the detector to apply the noise
         self*self.cam
         if self.isInitialized and self.isCalibrated:
-            signal_2D, signal = self.signalProcessing()
+            signal_2D, signal = self.signalProcessing(n_photon=n_photon)
             return signal_2D, signal
         else:
             return None, None
 
-    def wfs_measure(self, phase_in=None, integrate=True):
-        if self.isInitialized and self.isCalibrated:
-            if self.wavelength_calibration != self.src.wavelength:
-                raise OopaoError('A change in wavelength was detected in the WFS object \n' +
-                                 'Make sure that the correct source is propagated in the WFS object or re-calibrate with the correct source.')
+    def _check_wavelength(self, src):
+        if self.isInitialized and self.isCalibrated and self.wavelength_calibration != src.wavelength:
+            raise OopaoError('A change in wavelength was detected in the WFS object \n' +
+                             'Make sure that the correct source is propagated in the WFS object or re-calibrate with the correct source.')
+
+    def _measure_frame(self, phase, src):
+        """Noiseless raw frame of one 2D phase screen for `src`.
+
+        Returns (frame, focal_plane): the detector-plane frame and the normalised focal-plane intensity
+        (None if compute_focal_plane is False). Does not modify src and does not touch raw_data.
+        """
+        em_field = self._em_field(src, phase)
+        if self.spatialFilter is not None:
+            self._spatial_filter_diagnostics(em_field)
+        if not (self.modulation == 0 and self.user_modulation_path is None):
+            weights = None if self.weight_vector is None else xp.asarray(self.weight_vector, dtype=self.precision)
+            frames, focal = self._modulated_frames(em_field[None], weights)
+            frame = frames[0]
+            if weights is not None:
+                frame /= self.nTheta
+        else:
+            frames, focal = self._pyramid_transform_batch(em_field[None])
+            frame = frames[0]
+        if focal is not None:
+            focal = focal[0]
+        # with GPU residency the frame stays on the GPU for the detector and the signal processing
+        frame = frame if self.gpu_resident and self.isCalibrated else self.convert_for_numpy(frame)
+        return frame, self._finalize_focal_plane(focal)
+
+    def wfs_measure(self, phase_in=None, integrate=True, src=None):
+        """Measure `src` (default: self.src). self.src is read, never reassigned."""
+        src = self.src if src is None else src
+        n_photon = self._total_nphoton(src)
+        self._check_wavelength(src)
         if phase_in is not None:
-            self.src.phase = phase_in
-        phase = self.src.phase
+            src.phase = phase_in
+        phase = src.phase
         if np.ndim(phase) not in (2, 3):
             raise OopaoError('Wrong dimension for the input phase. Aborting')
-        modulated = not (self.modulation == 0 and self.user_modulation_path is None)
-        # mask amplitude for the light propagation
-        self.maskAmplitude = xp.sqrt(xp.asarray(self.src.intensity, dtype=self.precision)/self.nTheta)
-
-        if self.spatialFilter is not None and np.ndim(phase) == 2:
-            self._spatial_filter_diagnostics(phase)
-        # focal-plane (modulation camera) intensity, accumulated during the propagation
-        if self.compute_focal_plane:
-            self._focal_plane_sum = xp.zeros((self.resolution, self.resolution), dtype=self.precision)
-        else:
-            self._focal_plane_sum = None
 
         if np.ndim(phase) == 2:
             # single phase screen: all modulation points in as few batched calls as memory allows
-            em_field = self.maskAmplitude * xp.exp(1j*xp.asarray(phase, dtype=self.precision))
-            if modulated:
-                weights = None if self.weight_vector is None else xp.asarray(self.weight_vector, dtype=self.precision)
-                frame = self._modulated_frames(em_field[None], weights)[0]
-                if weights is not None:
-                    frame /= self.nTheta
-            else:
-                frame = self._pyramid_transform_batch(em_field[None])[0]
-            # with GPU residency the frame stays on the GPU for the detector and the signal processing
-            self.raw_data = frame if self.gpu_resident and self.isCalibrated else self.convert_for_numpy(frame)
-            self._store_focal_plane()
+            self.raw_data, self.modulation_camera_intensity = self._measure_frame(phase, src)
             if integrate:
-                self.signal_2D, self.signal = self.wfs_integrate()
+                self.signal_2D, self.signal = self.wfs_integrate(n_photon)
         else:
             # cube of phase screens (e.g. interaction matrix): processed by chunks of modes
+            modulated = not (self.modulation == 0 and self.user_modulation_path is None)
             n_modes = phase.shape[2]
             modes_per_batch = max(1, self._max_batch()//self.nTheta)
             self.signal_2D = np.zeros([self.validSignal.shape[0], self.validSignal.shape[1], n_modes])
             self.signal = np.zeros([self.nSignal, n_modes])
+            # focal-plane intensity summed over all the modes
+            focal_total = None
             for start in range(0, n_modes, modes_per_batch):
                 stop = min(start + modes_per_batch, n_modes)
-                em_fields = self.maskAmplitude * xp.exp(1j*self._phase_modes(phase, start, stop))
+                em_fields = self._em_field(src, self._phase_modes(phase, start, stop))
                 if modulated:
-                    frames = self._modulated_frames(em_fields)
+                    frames, focal = self._modulated_frames(em_fields)
                 else:
-                    frames = self._pyramid_transform_batch(em_fields)
+                    frames, focal = self._pyramid_transform_batch(em_fields)
                 del em_fields
+                if focal is not None:
+                    focal = focal.sum(axis=0)
+                    focal_total = focal if focal_total is None else focal_total + focal
+                del focal
                 frames = self.convert_for_numpy(frames)
                 for i in range(stop - start):
                     self.raw_data = frames[i]
                     if integrate:
-                        self.signal_2D[:, :, start+i], self.signal[:, start+i] = self.wfs_integrate()
+                        self.signal_2D[:, :, start+i], self.signal[:, start+i] = self.wfs_integrate(n_photon)
                 del frames
-            self._store_focal_plane()
+            self.modulation_camera_intensity = self._finalize_focal_plane(focal_total)
             self._release_gpu_memory()
         return
 
@@ -883,8 +906,9 @@ class Pyramid:
         self._processing_cache = {'on_gpu': on_gpu, 'sources': sources, 'arrays': arrays}
         return arrays
 
-    def signalProcessing(self, cameraFrame=None):
+    def signalProcessing(self, cameraFrame=None, n_photon=None):
         # runs on the backend of the camera frame (NumPy, or CuPy with GPU residency) without read-backs
+        # n_photon: incident photons for the *_incidence_flux normalizations (default: flux of self.src)
         if cameraFrame is None:
             cameraFrame = self.cam.frame
         backend = _backend_of(cameraFrame)
@@ -902,7 +926,7 @@ class Pyramid:
                 self.norma = I4Q.ravel()[arrays['I4Q_index']].mean()
             elif self.postProcessing == 'slopesMaps_incidence_flux':
                 subArea = (self.telescope.D / self.nSubap)**2
-                self.norma = np.float64(self.src.nPhoton*self.telescope.samplingTime*subArea)
+                self.norma = np.float64(self._incident_nphoton(n_photon)*self.telescope.samplingTime*subArea)
             else:
                 self.norma = self.cam.frame.mean().astype(np.float64)
             # slopesMaps computation cropped to the valid pixels
@@ -920,7 +944,7 @@ class Pyramid:
                 self.norma = self.cam.frame.mean().astype(np.float64)
             elif self.postProcessing == 'fullFrame_incidence_flux':
                 subArea = (self.telescope.D / self.nSubap)**2
-                self.norma = np.float64(self.src.nPhoton*self.telescope.samplingTime*subArea)/4
+                self.norma = np.float64(self._incident_nphoton(n_photon)*self.telescope.samplingTime*subArea)/4
             elif self.postProcessing == 'fullFrame_sum_flux':
                 self.norma = self.cam.frame.sum().astype(np.float64)
             else:
@@ -1169,32 +1193,108 @@ class Pyramid:
                 self.wfs_calibration()
                 print('Done!')
 
-    def relay(self, src):
+    # ------------------------------------------------------------------------------------------
+    # Relay of the light of a source / asterism to the detector
+    # ------------------------------------------------------------------------------------------
+    def _relay_mode(self, src):
+        """Return (mode, src_list) for a source or an asterism."""
         if src.tag == 'source':
-            src_list = [src]
-        elif src.tag == 'asterism':
-            src_list = src.src
+            return 'sequential', [src]
+        if src.tag != 'asterism':
+            raise OopaoError('Unsupported source tag: ' + str(src.tag))
+        src_list = src.src
+        if self._is_single_frame(src):
+            ndims = [np.ndim(s.phase) for s in src_list]
+            if not all(n == 2 for n in ndims):
+                raise OopaoError('Single-frame mode needs 2D phases after src**tel (ndim per source: ' + str(ndims) + ')')
+            return 'single_frame', src_list
+        # per-source asterism: the sources are on-axis guide stars, src.coordinates is ignored
         if self._can_batch_sources(src_list):
-            signal_2D_list, signal_list, frames_list = self._relay_batch(src_list)
-        else:
-            signal_2D_list, signal_list, frames_list = self._relay_sequential(src_list)
-        self.signal_2D = _stack_squeeze(signal_2D_list)
-        self.signal = _stack_squeeze(signal_list)
+            return 'batch', src_list
+        return 'sequential', src_list
+
+    def relay(self, src):
+        mode, src_list = self._relay_mode(src)
+        runners = {'single_frame': self._relay_single_frame,
+                   'batch': self._relay_batch,
+                   'sequential': self._relay_sequential}
+        signal_2D_list, signal_list, frames_list = runners[mode](src_list)
         self.frames = _stack_squeeze(frames_list)
+        if all(s is None for s in signal_list):
+            # the WFS is not initialized / calibrated yet: no signal
+            self.signal_2D, self.signal = None, None
+        else:
+            self.signal_2D = _stack_squeeze(signal_2D_list)
+            self.signal = _stack_squeeze(signal_list)
         return
+
+    def _is_single_frame(self, src):
+        """True if all the sources of the asterism are summed on one detector frame."""
+        return getattr(src, 'tag', None) == 'asterism' and bool(getattr(src, 'is_single_source', False))
+
+    def _total_nphoton(self, src):
+        """Total incident photons of a source or of an asterism, as a float."""
+        if getattr(src, 'tag', None) == 'asterism':
+            return float(sum(self._total_nphoton(s) for s in src.src))
+        return float(np.sum(src.nPhoton))
+
+    def _incident_nphoton(self, n_photon=None):
+        """Incident photons used by the *_incidence_flux normalizations (the flux of self.src by default)."""
+        return self._total_nphoton(self.src) if n_photon is None else n_photon
+
+    def _off_axis_tilt(self, src):
+        """Tip/tilt phase (rad) for the off-axis position of src.
+
+        Cached: it only depends on the coordinates, the wavelength, D, Tip and Tilt. Clear self._tilt_cache
+        if one of those is modified after the construction.
+        """
+        # off-axis position of the source: coordinates = [radius in arcsec, angle in degree]
+        r, angle = src.coordinates[0], src.coordinates[1]
+        key = (r, angle, src.wavelength)
+        if key not in self._tilt_cache:
+            if r > self.max_fov_arcsec:
+                warning('A source is outside of the field of view of the Pyramid (' + str(round(r, 2)) +
+                        ' arcsec > ' + str(round(self.max_fov_arcsec, 2)) + ' arcsec): wrapping of the signal will occur.')
+            theta = np.deg2rad(angle)
+            # arcsec -> lambda/D (the units of Tip and Tilt, as for the modulation radius)
+            to_ld = self.telescope.D / (self.rad2arcsec * src.wavelength)
+            # X/Y shift inversion to match convention for atmosphere
+            x_shift = r*np.sin(theta)*to_ld
+            y_shift = r*np.cos(theta)*to_ld
+            self._tilt_cache[key] = y_shift*self.Tip + x_shift*self.Tilt
+        return self._tilt_cache[key]
+
+    def _relay_single_frame(self, src_list):
+        """Each source is propagated (noiseless) with the tip/tilt of its off-axis position, the frames are
+        summed incoherently in raw_data, then the detector noise and the signal processing are applied once.
+        self.src and src.phase are not modified."""
+        n_photon = sum(self._total_nphoton(s) for s in src_list)
+        raw_sum, focal_sum = None, None
+        for src in src_list:
+            src.optical_path.append([self.tag, self])
+            self._check_wavelength(src)
+            frame, focal = self._measure_frame(src.phase + self._off_axis_tilt(src), src)
+            raw_sum = frame if raw_sum is None else raw_sum + frame
+            if focal is not None:
+                focal_sum = focal if focal_sum is None else focal_sum + focal
+        self.raw_data = raw_sum
+        self.modulation_camera_intensity = focal_sum
+        # one detector integration (noise added once) and one signal processing
+        signal_2D, signal = self.wfs_integrate(n_photon)
+        return [signal_2D], [signal], [self.cam.frame]
 
     def _can_batch_sources(self, src_list):
         return (self.parallel_sources and len(src_list) > 1 and self.spatialFilter is None
                 and all(np.ndim(src.phase) == 2 for src in src_list))
 
     def _relay_sequential(self, src_list):
+        """Each source is measured on its own, as if it were on-axis."""
         signal_2D_list = []
         signal_list = []
         frames_list = []
         for src in src_list:
             src.optical_path.append([self.tag, self])
-            self.src = src
-            self.wfs_measure(phase_in=self.src.phase)
+            self.wfs_measure(phase_in=src.phase, src=src)
             signal_2D_list.append(self.signal_2D)
             signal_list.append(self.signal)
             frames_list.append(self.cam.frame)
@@ -1204,30 +1304,18 @@ class Pyramid:
         """Fields of all the sources propagated in one batch, then detector and signal processing source by source."""
         for src in src_list:
             src.optical_path.append([self.tag, self])
-            if self.isInitialized and self.isCalibrated:
-                if self.wavelength_calibration != src.wavelength:
-                    raise OopaoError('A change in wavelength was detected in the WFS object \n' +
-                                     'Make sure that the correct source is propagated in the WFS object or re-calibrate with the correct source.')
-            # same as wfs_measure(phase_in=src.phase)
+            self._check_wavelength(src)
+            # same as wfs_measure(phase_in=src.phase): re-assigning the phase triggers the setter of the source
             src.phase = src.phase
-        em_fields = xp.stack([self._get_em_field(src) for src in src_list])
-        # focal-plane intensity of each source
-        if self.compute_focal_plane:
-            self._focal_plane_sum = xp.zeros((len(src_list), self.resolution, self.resolution), dtype=self.precision)
-        else:
-            self._focal_plane_sum = None
+        em_fields = xp.stack([self._em_field(src, src.phase) for src in src_list])
         if not (self.modulation == 0 and self.user_modulation_path is None):
             weights = None if self.weight_vector is None else xp.asarray(self.weight_vector, dtype=self.precision)
-            frames = self._modulated_frames(em_fields, weights)
+            frames, focal = self._modulated_frames(em_fields, weights)
             if weights is not None:
                 frames /= self.nTheta
-        elif self.compute_focal_plane:
-            frames, focal_planes = self._pyramid_transform_batch(em_fields, per_field_focal_plane=True)
-            self._focal_plane_sum += focal_planes
         else:
-            frames = self._pyramid_transform_batch(em_fields)
+            frames, focal = self._pyramid_transform_batch(em_fields)
         del em_fields
-        focal_plane_sum = self._focal_plane_sum
         # with GPU residency the frames stay on the GPU for the detector and the signal processing
         if not (self.gpu_resident and self.isCalibrated):
             frames = self.convert_for_numpy(frames)
@@ -1236,20 +1324,26 @@ class Pyramid:
         frames_list = []
         # the noise is applied in the same order as the sequential measurement
         for i_src, src in enumerate(src_list):
-            self.src = src
             self.raw_data = frames[i_src]
-            self._focal_plane_sum = None if focal_plane_sum is None else focal_plane_sum[i_src]
-            self._store_focal_plane()
-            self.signal_2D, self.signal = self.wfs_integrate()
+            self.modulation_camera_intensity = self._finalize_focal_plane(None if focal is None else focal[i_src])
+            self.signal_2D, self.signal = self.wfs_integrate(self._total_nphoton(src))
             signal_2D_list.append(self.signal_2D)
             signal_list.append(self.signal)
             frames_list.append(self.cam.frame)
         return signal_2D_list, signal_list, frames_list
 
-    def _get_em_field(self, src):
-        """Pupil-plane EM field of the source (as in wfs_measure)."""
-        self.maskAmplitude = xp.sqrt(xp.asarray(src.intensity, dtype=self.precision)/self.nTheta)
-        return self.maskAmplitude * xp.exp(1j*xp.asarray(src.phase, dtype=self.precision))
+    def _mask_amplitude(self, src):
+        """Amplitude of the pupil-plane field of src (the flux is shared between the nTheta modulation points)."""
+        return xp.sqrt(xp.asarray(src.intensity, dtype=self.precision)/self.nTheta)
+
+    def _em_field(self, src, phase):
+        """Pupil-plane EM field of src for a phase screen (n, n) or a stack (m, n, n)."""
+        return self._mask_amplitude(src) * xp.exp(1j*xp.asarray(phase, dtype=self.precision))
+
+    @property
+    def maskAmplitude(self):
+        # read-only, kept for backward compatibility: computed on demand from the current source
+        return self._mask_amplitude(self.src)
 
     def __mul__(self, obj):
         if obj.tag == 'detector':
