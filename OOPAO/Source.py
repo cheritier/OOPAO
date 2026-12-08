@@ -534,7 +534,7 @@ class Source:
         self.prop['flux'] = f"{'Flux [photon/m²/s]':<25s}|{self._nPhoton:^9.1e}"
         self.prop['coordinates'] = f"{'Coordinates [arcsec,deg]':<25s}|{' ['+str(self.coordinates[0])+','+str(self.coordinates[1])+']':s}"
         # self.prop['binning'] = f"{'Binning':<25s}|{str(self.binning)+'x'+str(self.binning):^9s}"
-        return
+        return self.prop
 
     def __repr__(self):
         self.properties()
