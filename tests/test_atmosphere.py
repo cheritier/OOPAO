@@ -164,6 +164,29 @@ def test_phase_stats_variance_matches_von_karman(atm):
     assert variance(atm) == pytest.approx(covariance(np.array([0.0]), atm)[0], rel=1e-12)
 
 
+def test_phase_stats_covariance_matches_von_karman(atm):
+    from scipy.special import kv
+    from OOPAO.phaseStats import covariance, gamma, variance
+    rho = np.array([1e-6, 0.1, 1.0, 10.0])
+    u = 2 * np.pi * rho / atm.L0
+    expected = ((24 / 5 * gamma(6 / 5)) ** (5 / 6) * gamma(11 / 6)
+                / (2 ** (5 / 6) * np.pi ** (8 / 3)) * (atm.L0 / atm.r0) ** (5 / 3)
+                * u ** (5 / 6) * kv(5 / 6, u))
+    out = covariance(rho, atm)
+    assert out == pytest.approx(expected, rel=1e-9)
+    # it tends to the variance at small separations and decreases with distance
+    assert out[0] == pytest.approx(variance(atm), rel=1e-6)
+    assert np.all(np.diff(out) < 0)
+
+
+def test_phase_stats_covariance_matches_covariance_matrix(atm):
+    from OOPAO.phaseStats import covariance, makeCovarianceMatrix
+    points = np.array([0.0, 0.5, 2.0 + 1.0j, -3.0j])
+    matrix = makeCovarianceMatrix(points, points, atm)
+    rho = np.abs(points[:, None] - points[None, :])
+    assert matrix == pytest.approx(covariance(rho, atm), rel=1e-9)
+
+
 def test_properties_and_repr(atm):
     assert isinstance(atm.properties(), dict)
     assert "r0" in repr(atm) or isinstance(repr(atm), str)

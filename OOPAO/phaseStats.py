@@ -38,8 +38,8 @@ def covariance(rho, atm):
     L0r0Ratio = (atm.L0/atm.r0)**(5./3)
 
     cst = ((24.*gamma(6./5)/5)**(5./6)) *\
-        (gamma(11./6)/((2.**(5./6))) *
-         (np.pi**(8./3))) *\
+        (gamma(11./6)/((2.**(5./6)) *
+         (np.pi**(8./3)))) *\
         (L0r0Ratio)
 
     out = (np.ones(rho.shape)) *\
